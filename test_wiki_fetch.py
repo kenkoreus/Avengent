@@ -1,13 +1,13 @@
 
 import asyncio
-import os
+from dotenv import load_dotenv
+from core.config import ENV_FILE
 from yarl import URL
 from services.research.http import fetch
 
 async def test_wikipedia_fetch():
-    # Setup the environment variable
-    os.environ['WIKI_CONTACT'] = 'thinhken97@gmail.com'
-    
+    load_dotenv(ENV_FILE)
+
     # URL to test
     test_url = 'https://vi.wikipedia.org/wiki/Quang_h%E1%BB%A3p'
     

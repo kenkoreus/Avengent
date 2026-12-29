@@ -2,13 +2,31 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 
 # Environment
 .env
+.env.*
+!.env.example
+/credentials/
+client_secret*.json
+youtube-token.json
+analytics-token.json
 
 # Database
 *.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
 
 # Data/Output
-data/output_test.wav
-data/models/
+# data/.gitignore handles generated files and preserves the project skeleton.
+/backups/
+/reports/AVG-*.md
+*.log

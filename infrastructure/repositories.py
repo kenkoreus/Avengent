@@ -438,7 +438,7 @@ class Store(ApprovalOutbox, Database):
                 )
                 self.state(db, key, "RETRY_PENDING", error)
                 return
-            if error and job["phase"] == PHASE:
+            if error and job["phase"] == PHASE and not retry:
                 self.release_best(db, job, error)
                 return
             if (

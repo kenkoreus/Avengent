@@ -1,4 +1,19 @@
 BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS performance (
+    guild INTEGER NOT NULL, owner INTEGER NOT NULL, task_id TEXT NOT NULL,
+    start TEXT NOT NULL, end TEXT NOT NULL, views INTEGER NOT NULL,
+    minutes REAL NOT NULL, retention REAL NOT NULL, ctr REAL, origin TEXT NOT NULL,
+    recorded TEXT NOT NULL, PRIMARY KEY(guild,owner,task_id,start,end));
+CREATE TABLE IF NOT EXISTS growth_proposals (
+    guild INTEGER NOT NULL, owner INTEGER NOT NULL, task_id TEXT NOT NULL,
+    code TEXT NOT NULL, note TEXT NOT NULL, expires INTEGER NOT NULL,
+    PRIMARY KEY(guild,owner,task_id));
+CREATE TABLE IF NOT EXISTS youtube_posts (
+    task_id TEXT PRIMARY KEY, revision TEXT NOT NULL, video_id TEXT UNIQUE,
+    state TEXT NOT NULL, publish_at TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS voice_reviews (
+    task_id TEXT NOT NULL, version INTEGER NOT NULL, revision TEXT NOT NULL,
+    approved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(task_id, version));
 CREATE TABLE IF NOT EXISTS tasks (
     task_id TEXT PRIMARY KEY, creator_id INTEGER NOT NULL,
     topic TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',

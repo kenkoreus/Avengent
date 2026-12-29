@@ -9,7 +9,7 @@ from core.config import Settings
 from core.exceptions import Pause
 from core.state import WAITING
 from infrastructure.repositories import Store
-from tests.support import BRIEF, QUOTE, URL, PipelineFixture
+from tests.support import BRIEF, QUOTE, URL, PipelineFixture, response
 
 
 def patch_text(long=False):
@@ -20,6 +20,35 @@ def patch_text(long=False):
 
 
 class Improvements(PipelineFixture):
+    async def test_503_recovers_before_approval(self):
+        self.settings.retries = 1
+        key = await self.draft()
+        with patch.object(self.provider, "_send", self.provider.__class__._send.__get__(self.provider)):
+            with patch("aiohttp.ClientSession.post", return_value=response({}, 503)):
+                await self.step()
+        with self.db.connection(True) as db:
+            db.execute("UPDATE jobs SET due=0 WHERE task_id=?", (key,))
+        self.answer(patch_text())
+        await self.step()
+        self.assertEqual(self.db.get(key)["status"], PHASE)
+        self.assertIsNone(self.db.claim())
+
+    async def test_503_retries_same_round_then_releases_once(self):
+        self.settings.retries = 1
+        key = await self.draft()
+        del self.provider._send
+        with patch("aiohttp.ClientSession.post", return_value=response({}, 503)) as send:
+            await self.step()
+            self.assertEqual(self.db.get(key)["status"], "RETRY_PENDING")
+            self.assertIsNone(self.db.claim())
+            searches = self.search.find.await_count
+            with self.db.connection(True) as db:
+                db.execute("UPDATE jobs SET due=0 WHERE task_id=?", (key,))
+            await self.step()
+            self.assertEqual(self.search.find.await_count, searches)
+            self.assertEqual(send.call_count, 2)
+        self.final(key, "PROVIDER_503")
+
     def setUp(self):
         super().setUp()
         self.settings.improvement_rounds = 2

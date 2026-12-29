@@ -4,16 +4,79 @@ from typing import Literal
 
 import discord
 
+from agents.production.voice import voice
+from agents.growth.analytics import analytics
+from services.tts.engine import get_audio_duration
 from core.exceptions import InvalidAction
 from core.logging import log
 from infrastructure.projects import prepare_project
 from integrations.discord.delivery import review_package
+from integrations.discord.visuals import register_visual
+from integrations.discord.video import register_video
+from integrations.discord.youtube import register_youtube
 from integrations.discord.interactions import attachment_text, authorized, report
 from services.memory.notes import lookup, manage
 from services.research.sources import references as parse_urls
 
 
 def register(bot):
+    register_visual(bot)
+    register_video(bot)
+    register_youtube(bot)
+
+    @bot.tree.command(name="analytics", description="Hiệu suất YouTube và đề xuất chủ đề", guild=bot.guild)
+    @discord.app_commands.describe(
+        days="Số ngày trong kỳ, mặc định 28", until="Ngày cuối kỳ YYYY-MM-DD theo giờ Thái Bình Dương",
+        views="Lượt xem", minutes="Tổng số phút xem", retention="Phần trăm video được xem trung bình",
+        ctr="CTR hình thu nhỏ từ Studio, ví dụ 4.5 cho 4,5%", confirm="Mã từ suggest để lưu vào bộ nhớ")
+    async def performance(
+        interaction: discord.Interaction,
+        action: Literal["sync", "record", "report", "compare", "suggest", "approve"],
+        task_id: str = "", days: int = 28, until: str = None, views: int = None,
+        minutes: float = None, retention: float = None, ctr: float = None, confirm: str = None,
+    ):
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        text = await asyncio.to_thread(analytics, bot.store, bot.guild.id, bot.admin, action, task_id,
+                                       days, until, views, minutes, retention, ctr, confirm)
+        await interaction.edit_original_response(content=text, allowed_mentions=discord.AllowedMentions.none())
+
+    @bot.tree.command(name="voice", description="Tạo, nghe và duyệt giọng đọc tiếng Việt", guild=bot.guild)
+    async def voice_command(
+        interaction: discord.Interaction, task_id: str,
+        action: Literal["generate", "preview", "redo", "approve"],
+        scene: int = None, revision: str = None,
+    ):
+        if not await authorized(interaction):
+            return
+        if bot.projects is None:
+            raise InvalidAction("Chưa cấu hình thư mục dự án.")
+        if action == "generate" and scene is not None:
+            raise InvalidAction("Dùng redo để đọc lại một cảnh.")
+        await interaction.response.defer(ephemeral=True)
+        folder, approved = await asyncio.to_thread(
+            voice, bot.store, bot.projects, bot.admin, task_id, action, scene, revision
+        )
+        audio = folder / (f"{scene}.wav" if scene else "voice.wav")
+        duration = await asyncio.to_thread(get_audio_duration, audio)
+        label = f"Cảnh {scene}" if scene else "Toàn bài"
+        state = "Đã duyệt" if approved else "Chờ duyệt"
+        message = (f"{task_id.upper()} · {folder.parent.name} · {state} · {label} {duration:.2f}s"
+                   f"\nrevision: `{folder.name}`")
+        files = []
+        try:
+            if action != "approve":
+                if audio.stat().st_size <= interaction.guild.filesize_limit:
+                    files.append(discord.File(audio))
+                else:
+                    message += "\nFile quá lớn. Dùng preview theo cảnh hoặc nghe file trong thư mục audio."
+                files.append(discord.File(folder / "timeline.json"))
+            await interaction.edit_original_response(content=message, attachments=files)
+        finally:
+            for file in files:
+                file.close()
+
     @bot.tree.command(
         name="memory", description="Ghi chú nội bộ · PROFILE, STYLE hoặc mã task đã duyệt", guild=bot.guild
     )

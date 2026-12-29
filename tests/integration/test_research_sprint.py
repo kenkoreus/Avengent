@@ -10,6 +10,21 @@ from tests.unit.test_quality import example
 
 
 class ResearchSprint(PipelineFixture):
+    async def test_retry_rotates_discovery_with_two_url_budget(self):
+        job = dict(topic="test", options=dict(urls=[], language="vi"), phase="RESEARCHING", attempts=1)
+        self.search.find.return_value = [URL, URL + "/2", URL + "/3"]
+        await research(job, self.search)
+        self.assertEqual([c.args[0] for c in self.http.await_args_list], [URL + "/2", URL + "/3"])
+
+    async def test_oversize_is_not_network_failure(self):
+        from agents.content.researcher import collect
+        from services.research.http import SourceTooLarge
+
+        self.http.side_effect = SourceTooLarge("Size")
+        job = dict(topic="test", options=dict(urls=[URL], language="vi"), attempts=0)
+        rows, _ = await collect(job, None, 2)
+        self.assertEqual(rows[0]["status"], "TOO_LARGE")
+
     async def test_partial_discovery(self):
         doi = "https://doi.org/10.1234/demo"
         self.http.side_effect = [

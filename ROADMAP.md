@@ -69,29 +69,36 @@
 - [ ] Kiểm tra CPU, GPU, RAM và giấy phép giọng tiếng Việt
 - [ ] Chọn TTS cục bộ, tạo từng cảnh, chuẩn hóa và ghép âm thanh
 - [ ] Đo thời lượng thật, đồng bộ timeline và thử nghe trên Discord
-- [ ] Duyệt giọng đọc hoặc tạo lại từng phần
+- [x] Duyệt giọng đọc hoặc tạo lại từng phần qua /voice, kiểm thử ngoại tuyến
+
+Đã thử Piper tiếng Việt với hai cảnh, ghép WAV và đo timeline theo số mẫu.
+Còn kiểm tra mức âm lượng giữa các cảnh và nghe thử trên Discord thật.
 
 ## Sprint 4 · Hình minh họa
-- [ ] Tìm tài sản được phép dùng và lưu thông tin giấy phép
+- [x] Tìm ảnh Commons theo giấy phép CC0, CC BY 3.0/4.0 và lưu thông tin ghi công để admin kiểm tra
 - [ ] Tạo ảnh cục bộ tùy chọn, chụp màn hình có kiểm soát
-- [ ] Bố cục cảnh, đồ họa chuyển động và bộ nhớ đệm tài sản
+- [x] Lập storyboard theo WAV, lưu ảnh đã chọn theo cảnh và phiên bản bản thu
+- [x] Chọn ảnh tự động, tránh trùng, cắt khung 16:9, pan và zoom theo cảnh
 
 ## Sprint 5 · Dựng video
-- [ ] FFmpeg, timeline, phụ đề tự động và chuyển cảnh
-- [ ] Trộn âm thanh với nhạc có quyền sử dụng
-- [ ] Render 1080p, kiểm tra bằng FFprobe và xem trước trên Discord
-- [ ] Duyệt video hoàn chỉnh hoặc yêu cầu sửa
+- [x] FFmpeg, timeline, phụ đề theo cảnh và chuyển cảnh mờ dần
+- [x] Trộn tùy chọn music.wav do quản trị viên cung cấp
+- [x] Render 1080p, kiểm tra bằng FFprobe và tạo bản xem trước cho Discord
+- [x] Duyệt video hoàn chỉnh hoặc ghi nhận yêu cầu sửa theo mã bản dựng
+- [ ] Xác nhận /visual auto và /video trên Discord thật
 
 ## Sprint 6 · YouTube
-- [ ] OAuth tối thiểu quyền, thumbnail, SEO, mô tả và chương video
-- [ ] Xác nhận trước khi tải lên riêng tư
-- [ ] Lên lịch và yêu cầu xác nhận riêng trước khi công khai
-- [ ] Chống tải trùng, lưu ID và nhật ký xuất bản
+- [x] OAuth desktop, thumbnail, tiêu đề, thẻ, mô tả và chương video
+- [x] Xác nhận trước khi tải lên riêng tư
+- [x] Xác nhận riêng để công khai ngay hoặc đặt lịch tự động công khai
+- [x] Chống tải trùng theo task, lưu ID và nhật ký xuất bản
+- [ ] Kiểm tra tài khoản, quyền kênh và thử nghiệm YouTube thật với admin
 
 ## Sprint 7 · Phân tích và cải thiện
-- [ ] Lượt xem, CTR, thời gian xem và tỷ lệ giữ chân
-- [ ] So sánh hiệu suất và đề xuất chủ đề
-- [ ] Cập nhật bộ nhớ dài hạn sau khi quản trị viên duyệt
+- [x] Lượt xem, phút xem, phần trăm video được xem trung bình và CTR nhập từ Studio
+- [x] So sánh cùng kỳ và đề xuất chủ đề theo quy tắc
+- [x] Ghi chú theo task sau khi admin duyệt, thời hạn 90 ngày
+- [ ] Đối chiếu số liệu YouTube Analytics và thử /analytics trên Discord thật
 
 ## Quy tắc xuyên suốt
 - [ ] Mỗi sprint kiểm thử ngoại tuyến, xác nhận tương thích và cách quay lại phiên bản trước.

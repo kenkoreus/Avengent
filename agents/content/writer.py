@@ -87,6 +87,14 @@ def request(job, settings, *, guidance=None):
         fields["scenes"]["items"]["properties"]["citations"] = array(dict(TEXT, enum=allowed))
     schema = obj(fields)
     minutes = job["options"]["minutes"]
+    count = minutes * 3
+    if "scenes" in fields:
+        fields["scenes"]["description"] = (
+            f"Plan {count} scenes totalling {minutes * 60 - 6} seconds after a 6-second hook. "
+            f"Write about {(minutes * RATE - 16) // count} spoken words per scene. "
+            "Check total seconds and narration word count before returning. "
+            "Expand with worked examples, not repeated or unsupported claims."
+        )
     pacing = dict(
         total_seconds=minutes * 60,
         target_spoken_units=minutes * RATE,

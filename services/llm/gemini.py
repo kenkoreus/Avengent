@@ -70,7 +70,7 @@ class Gemini:
                 if response.status == 429:
                     raise Pause("QUOTA")
                 if response.status >= 500:
-                    raise ConnectionRefusedError("temporary")
+                    raise Pause(f"PROVIDER_{response.status}")
                 if response.status != 200:
                     raise Pause("PROVIDER_" + str(response.status))
                 diagnostics.stage = "gemini_body"

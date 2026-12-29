@@ -51,7 +51,7 @@ def lookup(store, guild, owner, query="", *, duplicate=False):
         return matches
 
 
-def manage(store, guild, owner, action, key="", note="", days=30):
+def manage(store, guild, owner, action, key="", note="", days=30, *, proposal=None):
     key = key.strip().upper()
     note = note.strip()
     if action == "search":
@@ -70,6 +70,20 @@ def manage(store, guild, owner, action, key="", note="", days=30):
         db.execute("DELETE FROM channel_memory WHERE expires<=?", (now,))
         row = db.execute("SELECT * FROM channel_memory WHERE guild=? AND owner=? AND key=?", scope).fetchone()
         if action == "save":
+            if proposal is not None:
+                draft = db.execute(
+                    "SELECT note FROM growth_proposals WHERE guild=? AND owner=? AND task_id=? "
+                    "AND code=? AND expires>?", (*scope, proposal, now)
+                ).fetchone()
+                if not draft:
+                    raise InvalidAction("Đề xuất đã cũ. Dùng suggest để xem lại.")
+                note = draft["note"]
+                if row:
+                    note = row["note"] + "\n" + note
+                if len(note) > 800:
+                    raise InvalidAction("Không đủ chỗ. Rút gọn ghi chú hiện tại bằng /memory trước.")
+                db.execute("DELETE FROM growth_proposals WHERE guild=? AND owner=? AND task_id=?", scope)
+                store.event(db, key, owner, "analytics_approved", proposal)
             if not 1 <= days <= 90 or not 1 <= len(note) <= 800:
                 raise InvalidAction("Ghi chú 1–800 ký tự, lưu 1–90 ngày.")
             topic, version = key, 0

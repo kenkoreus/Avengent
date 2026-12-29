@@ -124,7 +124,8 @@ class Core(unittest.IsolatedAsyncioTestCase):
         bot = AgentBot(2, 1, self.path)
         self.assertEqual(
             {c.name for c in bot.tree.get_commands(guild=bot.guild)},
-            {"memory", "queue", "create-video", "submit-script", "status", "retry-approval"},
+            {"memory", "queue", "create-video", "submit-script", "status", "retry-approval",
+             "voice", "visual", "video", "youtube", "analytics"},
         )
         bot.tree.sync = AsyncMock()
         bot.add_view = Mock()

@@ -75,7 +75,7 @@ class Pinned(aiohttp.abc.AbstractResolver):
 def user_agent(url):
     contact = os.getenv("WIKI_CONTACT", "").strip()
     host = (url.raw_host or "").rstrip(".")
-    if (host == "wikipedia.org" or host.endswith(".wikipedia.org")) and re.fullmatch(
+    if (host in ("wikipedia.org", "commons.wikimedia.org", "upload.wikimedia.org") or host.endswith(".wikipedia.org")) and re.fullmatch(
         r"(?:[A-Za-z0-9_.+-]{1,64}@[A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24}|https://[A-Za-z0-9.-]+/[A-Za-z0-9_./:-]{0,120})",
         contact,
     ):
@@ -83,11 +83,16 @@ def user_agent(url):
     return "Avengent/2.0 (local video research; Python aiohttp)"
 
 
-async def fetch(raw, limit=768_000, redirects=2):
+class SourceTooLarge(ValueError):
+    """The decoded page would exceed the research byte budget."""
+
+
+async def fetch(raw, limit=None, redirects=2, *, commons_image=False):
     url = checked(raw)
+    timeout = 15 if url.raw_host == "api.crossref.org" else 10
     connector = aiohttp.TCPConnector(resolver=Pinned(), family=socket.AF_INET, force_close=True)
     async with (
-        asyncio.timeout(10),
+        asyncio.timeout(timeout),
         aiohttp.ClientSession(
             connector=connector,
             auto_decompress=False,
@@ -98,6 +103,8 @@ async def fetch(raw, limit=768_000, redirects=2):
         ) as session,
     ):
         for _ in range(redirects + 1):
+            if commons_image and (url.scheme != "https" or url.raw_host != "upload.wikimedia.org"):
+                raise ValueError("Unexpected image host")
             async with session.get(
                 url, allow_redirects=False, headers={"User-Agent": user_agent(url)}
             ) as response:
@@ -110,18 +117,25 @@ async def fetch(raw, limit=768_000, redirects=2):
                 ):
                     logging.warning(json.dumps(dict(event="research_http_failed", http=response.status)))
                     raise ValueError("HTTP")
-                if response.content_type not in (
+                if commons_image:
+                    if response.content_type not in ("image/jpeg", "image/png"):
+                        raise ValueError("Image type")
+                elif response.content_type not in (
                     "text/html",
                     "text/plain",
                     "text/markdown",
                     "application/json",
                 ):
                     raise ValueError("Type")
+                cap = limit
+                if cap is None:
+                    wiki = url.raw_host in ("vi.wikipedia.org", "en.wikipedia.org")
+                    cap = 3_072_000 if wiki and response.content_type == "text/html" else 768_000
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(8192):
                     body.extend(chunk)
-                    if len(body) > limit:
-                        logging.warning(json.dumps(dict(event="research_size_limit", limit=limit)))
-                        raise ValueError("Size")
-                return str(url), response.content_type, body.decode("utf-8-sig")
+                    if len(body) > cap:
+                        logging.warning(json.dumps(dict(event="research_size_limit", limit=cap)))
+                        raise SourceTooLarge("Size")
+                return str(url), response.content_type, bytes(body) if commons_image else body.decode("utf-8-sig")
     raise ValueError("Redirects")

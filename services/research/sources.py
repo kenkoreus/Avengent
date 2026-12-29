@@ -102,6 +102,10 @@ async def research(job, provider, *, exclude=()):
         status = "_".join(completed) + "_COMPLETED" if completed else "SEARCH_FAILED"
         if completed and len(completed) != len(providers):
             status += "_PARTIAL"
+        # Rotate search results on a new research attempt, keeping supplied URLs fixed.
+        if candidates and job.get("phase") == "RESEARCHING":
+            offset = job.get("attempts", 0) % len(candidates)
+            candidates = candidates[offset:] + candidates[:offset]
         urls.extend(select_sources(candidates, urls + [s["url"] for s in exclude]))
     rows = []
     seen = {s["url"] for s in exclude}
@@ -117,6 +121,8 @@ async def research(job, provider, *, exclude=()):
                 continue
             contents.add(excerpt)
             state = "OK" if len(excerpt) >= 60 else "INSUFFICIENT"
+        except http.SourceTooLarge:
+            state = "TOO_LARGE"
         except Exception as exc:
             logging.warning(json.dumps(dict(event="source_failed", error=type(exc).__name__)))
             state = "FAILED"

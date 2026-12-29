@@ -45,6 +45,7 @@ class ContentStep:
         self.job = job = await asyncio.to_thread(revision_job, job)
         if (
             job["round"] == 1
+            and job["attempts"] == 0
             and self.search
             and self.settings.search
             and job["search"] not in ("SEARCH_FAILED", "DISABLED")
@@ -115,13 +116,14 @@ class ContentStep:
             self.details.update(validation_path="$", line=exc.lineno, column=exc.colno)
         if isinstance(exc, Pause):
             self.error = str(exc)
+            self.retry = self.trace.stage == "gemini_http" and self.trace.http_status in (500, 502, 503, 504)
         elif isinstance(exc, (aiohttp.ClientConnectorError, ConnectionRefusedError)):
             self.error, self.retry = "NETWORK", True
         elif isinstance(exc, (TimeoutError, aiohttp.ClientError, OSError)):
             self.error = "UNKNOWN" if self.call else "NETWORK"
             self.retry = self.call is None
         elif isinstance(exc, (KeyError, IndexError, TypeError, ValueError)):
-            self.error, self.retry = "INVALID_RESPONSE", True
+            self.error, self.retry = "INVALID_RESPONSE", not self.improving
         else:
             self.error = "PROCESSING_ERROR"
 
@@ -167,7 +169,7 @@ class ContentStep:
             self.error = "PROCESSING_ERROR"
         if not self.error:
             self.trace.stage = "complete"
-        retry = self.retry and not self.improving and self.job["attempts"] < self.settings.retries
+        retry = self.retry and self.job["attempts"] < self.settings.retries
         elapsed = int((time.monotonic() - self.start) * 1000)
         await asyncio.to_thread(
             self.store.complete,

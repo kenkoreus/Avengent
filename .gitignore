@@ -1,0 +1,14 @@
+﻿# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Environment
+.env
+
+# Database
+*.sqlite3
+
+# Data/Output
+data/output_test.wav
+data/models/

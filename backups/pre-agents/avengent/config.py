@@ -1,0 +1,67 @@
+"""Configuration is read explicitly at startup."""
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ENV_FILE = ROOT / ".env"
+
+
+def config(env):
+    def snowflake(key):
+        value = env.get(key, "").strip()
+        if not (value.isascii() and value.isdigit() and len(value) <= 19 and 0 < int(value) < 2**63):
+            raise ValueError(key)
+        return int(value)
+
+    token = env.get("DISCORD_BOT_TOKEN", "").strip()
+    if not token or token == "put_your_token_here" or any(c.isspace() for c in token):
+        raise ValueError("DISCORD_BOT_TOKEN")
+    path = env.get("DATABASE_PATH", "avengent.sqlite3").strip()
+    database = ROOT / path
+    if not path or path == ":memory:" or database.is_dir() or not database.parent.is_dir():
+        raise ValueError("DATABASE_PATH")
+    return token, snowflake("DISCORD_GUILD_ID"), snowflake("DISCORD_ADMIN_ID"), database
+
+
+@dataclass
+class Settings:
+    model: str
+    key: str = field(repr=False)
+    daily: int = 10
+    maximum: int = 6
+    retries: int = 1
+    input_limit: int = 32000
+    output_limit: int = 6000
+    search: bool = True
+    improvement_rounds: int = 2
+    timeout_seconds: int = 90
+
+    @classmethod
+    def read(cls, env):
+        if env.get("AI_ENABLED", "false").lower() != "true":
+            return None
+        model = env.get("GEMINI_MODEL", "")
+        key = env.get("GEMINI_API_KEY", "").strip()
+        if not re.fullmatch(r"gemini-[a-z0-9.-]{2,70}", model) or not key or any(c.isspace() for c in key):
+            raise ValueError("Gemini configuration")
+
+        def limit(name, default, ceiling, low=1):
+            value = int(env.get(name, default))
+            if not low <= value <= ceiling:
+                raise ValueError(name)
+            return value
+
+        return cls(
+            model,
+            key,
+            limit("AI_DAILY_CALLS", 10, 100),
+            limit("AI_TASK_CALLS", 6, 20),
+            limit("AI_RETRIES", 1, 3, 0),
+            limit("AI_INPUT_TOKENS", 32000, 64000),
+            limit("AI_OUTPUT_TOKENS", 6000, 12000),
+            env.get("WIKI_SEARCH", "true").lower() == "true",
+            limit("AI_IMPROVEMENT_ROUNDS", 2, 2, 0),
+            limit("GEMINI_TIMEOUT_SECONDS", 90, 100, 10),
+        )

@@ -1,0 +1,45 @@
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS tasks (
+    task_id TEXT PRIMARY KEY, creator_id INTEGER NOT NULL,
+    topic TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL, script TEXT NOT NULL DEFAULT '',
+    script_version INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+    actor_id INTEGER NOT NULL, action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS script_versions (
+    task_id TEXT NOT NULL, version INTEGER NOT NULL, script TEXT NOT NULL,
+    PRIMARY KEY(task_id,version));
+INSERT OR IGNORE INTO script_versions
+    SELECT task_id,script_version,script FROM tasks WHERE script_version>0;
+CREATE TABLE IF NOT EXISTS approval_outbox (
+    task_id TEXT NOT NULL, version INTEGER NOT NULL, channel_id INTEGER NOT NULL,
+    due REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+    lease TEXT, message_id INTEGER, PRIMARY KEY(task_id,version));
+CREATE TABLE IF NOT EXISTS jobs (
+    task_id TEXT PRIMARY KEY, channel INTEGER NOT NULL, options TEXT NOT NULL,
+    phase TEXT NOT NULL DEFAULT 'RESEARCHING', due REAL DEFAULT 0, lease TEXT,
+    attempts INTEGER DEFAULT 0, feedback TEXT, reason TEXT, search TEXT);
+CREATE TABLE IF NOT EXISTS sources (
+    task_id TEXT, url TEXT, title TEXT, fetched TEXT, excerpt TEXT, status TEXT,
+    PRIMARY KEY(task_id,url));
+CREATE TABLE IF NOT EXISTS calls (
+    id INTEGER PRIMARY KEY, task_id TEXT, day TEXT, model TEXT, status TEXT,
+    latency_ms INTEGER, input_tokens INTEGER, output_tokens INTEGER);
+CREATE INDEX IF NOT EXISTS calls_day ON calls(day);
+CREATE TABLE IF NOT EXISTS pause_notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT UNIQUE, due REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS draft_candidates (
+    task_id TEXT NOT NULL, round INTEGER NOT NULL, score INTEGER NOT NULL,
+    body TEXT NOT NULL, PRIMARY KEY(task_id,round));
+CREATE TABLE IF NOT EXISTS workflow_threads (
+    task_id TEXT PRIMARY KEY, engine TEXT NOT NULL CHECK(engine IN ('legacy','langgraph')),
+    version INTEGER DEFAULT 0, action TEXT, sync_due REAL,
+    sync_token TEXT, busy_until REAL DEFAULT 0);
+INSERT OR IGNORE INTO workflow_threads(task_id,engine) SELECT task_id,'legacy' FROM tasks;
+CREATE INDEX IF NOT EXISTS workflow_pending ON workflow_threads(sync_due)
+    WHERE sync_due IS NOT NULL;
+CREATE INDEX IF NOT EXISTS pending_due ON approval_outbox(due)
+    WHERE message_id IS NULL;

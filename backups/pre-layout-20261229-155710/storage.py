@@ -1,0 +1,438 @@
+"""Synchronous transaction boundaries. Call from asyncio.to_thread."""
+import json
+import sqlite3
+import time
+import uuid
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+
+from improvement import MAX_ROUNDS, PHASE, TARGET
+
+WAITING = "WAITING_SCRIPT_APPROVAL"
+DECISIONS = {"approve": "SCRIPT_APPROVED", "revise": "REVISION_REQUESTED", "reject": "REJECTED"}
+
+
+class InvalidAction(Exception):
+    pass
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, path, engine="legacy"):
+        if engine not in ("legacy", "langgraph"):
+            raise ValueError("WORKFLOW_ENGINE")
+        self.path = path
+        self.engine = engine
+
+    @contextmanager
+    def connection(self, write=False):
+        with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
+            db.row_factory = sqlite3.Row
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def setup(self):
+        with self.connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS tasks (
+                    task_id TEXT PRIMARY KEY, creator_id INTEGER NOT NULL,
+                    topic TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL, script TEXT NOT NULL DEFAULT '',
+                    script_version INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+                    actor_id INTEGER NOT NULL, action TEXT NOT NULL,
+                    detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS script_versions (
+                    task_id TEXT NOT NULL, version INTEGER NOT NULL, script TEXT NOT NULL,
+                    PRIMARY KEY(task_id,version));
+                INSERT OR IGNORE INTO script_versions
+                    SELECT task_id,script_version,script FROM tasks WHERE script_version>0;
+                CREATE TABLE IF NOT EXISTS approval_outbox (
+                    task_id TEXT NOT NULL, version INTEGER NOT NULL, channel_id INTEGER NOT NULL,
+                    due REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+                    lease TEXT, message_id INTEGER, PRIMARY KEY(task_id,version));
+                CREATE TABLE IF NOT EXISTS jobs (
+                    task_id TEXT PRIMARY KEY, channel INTEGER NOT NULL, options TEXT NOT NULL,
+                    phase TEXT NOT NULL DEFAULT 'RESEARCHING', due REAL DEFAULT 0, lease TEXT,
+                    attempts INTEGER DEFAULT 0, feedback TEXT, reason TEXT, search TEXT);
+                CREATE TABLE IF NOT EXISTS sources (
+                    task_id TEXT, url TEXT, title TEXT, fetched TEXT, excerpt TEXT, status TEXT,
+                    PRIMARY KEY(task_id,url));
+                CREATE TABLE IF NOT EXISTS calls (
+                    id INTEGER PRIMARY KEY, task_id TEXT, day TEXT, model TEXT, status TEXT,
+                    latency_ms INTEGER, input_tokens INTEGER, output_tokens INTEGER);
+                CREATE INDEX IF NOT EXISTS calls_day ON calls(day);
+                CREATE TABLE IF NOT EXISTS pause_notices (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT UNIQUE, due REAL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS draft_candidates (
+                    task_id TEXT NOT NULL, round INTEGER NOT NULL, score INTEGER NOT NULL,
+                    body TEXT NOT NULL, PRIMARY KEY(task_id,round));
+                CREATE TABLE IF NOT EXISTS workflow_threads (
+                    task_id TEXT PRIMARY KEY, engine TEXT NOT NULL CHECK(engine IN ('legacy','langgraph')),
+                    version INTEGER DEFAULT 0, action TEXT, sync_due REAL,
+                    sync_token TEXT, busy_until REAL DEFAULT 0);
+                INSERT OR IGNORE INTO workflow_threads(task_id,engine) SELECT task_id,'legacy' FROM tasks;
+                CREATE INDEX IF NOT EXISTS workflow_pending ON workflow_threads(sync_due)
+                    WHERE sync_due IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS pending_due ON approval_outbox(due)
+                    WHERE message_id IS NULL;
+            """)
+            return db.execute("SELECT task_id,script_version FROM tasks WHERE status=?", (WAITING,)).fetchall()
+
+    def has_graph_tasks(self):
+        with self.connection() as db:
+            return db.execute("SELECT 1 FROM workflow_threads WHERE engine='langgraph' LIMIT 1").fetchone() is not None
+
+    def get(self, task_id):
+        with self.connection() as db:
+            return db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id.upper(),)).fetchone()
+
+    def recent(self):
+        with self.connection() as db:
+            return db.execute("SELECT task_id,status,topic FROM tasks ORDER BY created_at DESC,rowid DESC LIMIT 10").fetchall()
+
+    @staticmethod
+    def event(db, task_id, actor, action, detail=""):
+        db.execute("INSERT INTO events(task_id,actor_id,action,detail,at) VALUES(?,?,?,?,?)",
+                   (task_id, actor, action, detail, now()))
+
+    def create(self, actor, topic, instructions, options=None, channel=None):
+        task_id = "AVG-" + uuid.uuid4().hex[:8].upper()
+        with self.connection(True) as db:
+            db.execute("""INSERT INTO tasks(task_id,creator_id,topic,instructions,status,created_at,updated_at)
+                          VALUES(?,?,?,?,'NEW',?,?)""", (task_id, actor, topic, instructions, now(), now()))
+            self.event(db, task_id, actor, "create", topic)
+            db.execute("INSERT INTO workflow_threads(task_id,engine) VALUES(?,?)",
+                       (task_id, self.engine if options is not None else "legacy"))
+            if options is not None:
+                db.execute("INSERT INTO jobs(task_id,channel,options) VALUES(?,?,?)",
+                           (task_id, channel, json.dumps(options)))
+        return task_id
+
+    def submit(self, task_id, actor, script, channel):
+        if not script.strip() or len(script) > 1800:
+            raise InvalidAction("Kịch bản cần từ 1 đến 1800 ký tự.")
+        with self.connection(True) as db:
+            row = db.execute("""UPDATE tasks SET script=?,script_version=script_version+1,status=?,updated_at=?
+                                WHERE task_id=? AND status IN ('NEW','REVISION_REQUESTED')
+                                RETURNING script_version""", (script, WAITING, now(), task_id)).fetchone()
+            if not row:
+                raise InvalidAction("Không thấy task hoặc trạng thái không cho phép gửi script.")
+            version = row[0]
+            db.execute("DELETE FROM jobs WHERE task_id=?", (task_id,))
+            self.publish(db, task_id, actor, version, script, channel)
+        return version
+
+    def publish(self, db, task_id, actor, version, script, channel):
+        db.execute("INSERT INTO script_versions VALUES(?,?,?)", (task_id, version, script))
+        db.execute("INSERT INTO approval_outbox(task_id,version,channel_id) VALUES(?,?,?)",
+                   (task_id, version, channel))
+        self.event(db, task_id, actor, "submit_script", str(version))
+        self.signal(db, task_id, version, "wait")
+
+    @staticmethod
+    def signal(db, task_id, version, action):
+        # Persist the interrupt or decision in the same transaction as its business effect.
+        db.execute("""UPDATE workflow_threads SET version=?,action=?,sync_due=0
+                      WHERE task_id=? AND engine='langgraph'""", (version, action, task_id))
+
+    def claim_signal(self):
+        with self.connection(True) as db:
+            stamp = time.time()
+            token = uuid.uuid4().hex
+            row = db.execute("""UPDATE workflow_threads SET sync_token=?,busy_until=?
+                WHERE task_id=(SELECT task_id FROM workflow_threads WHERE engine='langgraph'
+                AND sync_due<=? AND busy_until<=? ORDER BY sync_due,rowid LIMIT 1)
+                RETURNING task_id,version,action,sync_token""", (token, stamp+60, stamp, stamp)).fetchone()
+            return dict(row) if row else None
+
+    def finish_signal(self, signal, success):
+        with self.connection(True) as db:
+            # A click may have superseded a pending "wait" during checkpoint I/O.
+            db.execute("""UPDATE workflow_threads SET busy_until=0,sync_token=NULL,
+                sync_due=CASE WHEN version=? AND action=? THEN ? ELSE sync_due END
+                WHERE task_id=? AND sync_token=?""", (signal["version"], signal["action"],
+                None if success else time.time()+15, signal["task_id"], signal["sync_token"]))
+
+
+    def decide(self, task_id, version, actor, action, feedback=None, limits=None):
+        target = DECISIONS[action]
+        with self.connection(True) as db:
+            changed = db.execute("""UPDATE tasks SET status=?,updated_at=?
+                                    WHERE task_id=? AND status=? AND script_version=?""",
+                                 (target, now(), task_id, WAITING, version))
+            if not changed.rowcount:
+                raise InvalidAction("Phiên bản đã cũ hoặc đã được xử lý.")
+            if action == "revise" and feedback and limits:
+                maximum, daily = limits
+                if db.execute("SELECT count(*) FROM calls WHERE task_id=?", (task_id,)).fetchone()[0] >= maximum:
+                    raise InvalidAction("Đã hết lượt AI của task. Bản hiện tại vẫn chờ duyệt.")
+                if db.execute("SELECT count(*) FROM calls WHERE day=?", (now()[:10],)).fetchone()[0] >= daily:
+                    raise InvalidAction("Đã hết lượt AI hôm nay. Bản hiện tại vẫn chờ duyệt.")
+            db.execute("DELETE FROM approval_outbox WHERE task_id=? AND version=?", (task_id, version))
+            if action == "revise" and feedback:
+                db.execute("""UPDATE jobs SET feedback=?,phase='SCRIPT_DRAFTING',due=0,
+                              attempts=0,reason=NULL WHERE task_id=?""", (json.dumps(feedback), task_id))
+            self.event(db, task_id, actor, action, str(version))
+            self.signal(db, task_id, version, action)
+        return target
+
+    def retry(self, task_id, actor, channel):
+        with self.connection(True) as db:
+            row = db.execute("SELECT script_version FROM tasks WHERE task_id=? AND status=?",
+                             (task_id, WAITING)).fetchone()
+            if not row:
+                raise InvalidAction("Task không chờ duyệt.")
+            result = db.execute("""INSERT INTO approval_outbox(task_id,version,channel_id) VALUES(?,?,?)
+                ON CONFLICT(task_id,version) DO UPDATE SET channel_id=excluded.channel_id,
+                due=0,attempts=0,lease=NULL,message_id=NULL WHERE lease IS NULL OR due<=?""",
+                                (task_id, row[0], channel, time.time()))
+            if not result.rowcount:
+                raise InvalidAction("Đang gửi, vui lòng thử lại sau.")
+            self.event(db, task_id, actor, "retry_approval", str(row[0]))
+
+    def claim(self):
+        # Lease expires after a crash. Only its owner may acknowledge delivery.
+        with self.connection(True) as db:
+            stamp = time.time()
+            row = db.execute("""SELECT o.*,v.script,EXISTS(
+                SELECT 1 FROM jobs j WHERE j.task_id=o.task_id) AS generated FROM approval_outbox o
+                JOIN script_versions v USING(task_id,version)
+                JOIN tasks t ON t.task_id=o.task_id AND t.script_version=o.version
+                LEFT JOIN workflow_threads w ON w.task_id=t.task_id
+                WHERE t.status=? AND o.message_id IS NULL AND o.due<=?
+                AND w.sync_due IS NULL
+                ORDER BY o.due,o.rowid LIMIT 1""", (WAITING, stamp)).fetchone()
+            if row:
+                lease = uuid.uuid4().hex
+                db.execute("UPDATE approval_outbox SET lease=?,due=?,attempts=attempts+1 WHERE task_id=? AND version=?",
+                           (lease, stamp + 120, row["task_id"], row["version"]))
+                return dict(row, lease=lease)
+
+    def finish(self, job, message_id):
+        delay = min(300, 5 * 2 ** min(job["attempts"], 6))
+        with self.connection(True) as db:
+            db.execute("""UPDATE approval_outbox SET lease=NULL,message_id=?,due=?
+                          WHERE task_id=? AND version=? AND lease=?""",
+                       (message_id, time.time() + delay, job["task_id"], job["version"], job["lease"]))
+
+    def state(self, db, key, status, reason=""):
+        row = db.execute("UPDATE tasks SET status=?,updated_at=? WHERE task_id=? RETURNING creator_id",
+                         (status, now(), key)).fetchone()
+        self.event(db, key, row[0], status, reason)
+
+    def take(self, engine="legacy"):
+        with self.connection(True) as db:
+            stamp = time.time()
+            row = db.execute("""SELECT j.*,t.topic,t.instructions,t.script,t.script_version,t.creator_id,t.status,
+                w.engine FROM jobs j JOIN tasks t USING(task_id) JOIN workflow_threads w USING(task_id)
+                WHERE j.due<=? AND w.sync_due IS NULL AND (? IS NULL OR w.engine=?)
+                ORDER BY j.due,j.rowid LIMIT 1""", (stamp,engine,engine)).fetchone()
+            if not row:
+                return
+            key = row["task_id"]
+            if db.execute("UPDATE calls SET status='UNKNOWN' WHERE task_id=? AND status='STARTED'",
+                          (key,)).rowcount:
+                # Never replay a request with unknown provider outcome automatically.
+                if row["phase"] == PHASE:
+                    self.release_best(db, row, "UNKNOWN")
+                    return
+                self.state(db, key, "PAUSED", "UNKNOWN")
+                db.execute("UPDATE jobs SET due=NULL,lease=NULL,reason='UNKNOWN' WHERE task_id=?", (key,))
+                return
+            lease = uuid.uuid4().hex
+            db.execute("UPDATE jobs SET due=?,lease=? WHERE task_id=?", (stamp + 180, lease, key))
+            if row["status"] != row["phase"]:
+                self.state(db, key, row["phase"])
+            sources = [dict(r) for r in db.execute("SELECT * FROM sources WHERE task_id=? ORDER BY rowid", (key,))]
+            job = dict(row, lease=lease, options=json.loads(row["options"]), sources=sources,
+                       feedback=json.loads(row["feedback"] or "null"))
+            if row["phase"] == PHASE:
+                best, scores = self.candidates(db, key)
+                job.update(script=best["body"], round=len(scores))
+            return job
+
+    def owned(self, db, job):
+        if not db.execute("SELECT 1 FROM jobs WHERE task_id=? AND lease=? AND due>?",
+                          (job["task_id"], job["lease"], time.time())).fetchone():
+            raise InvalidAction("Lease expired")
+
+    def researched(self, job, sources, search):
+        with self.connection(True) as db:
+            self.owned(db, job)
+            key = job["task_id"]
+            db.executemany("""INSERT INTO sources VALUES(?,?,?,?,?,?)
+                ON CONFLICT(task_id,url) DO UPDATE SET title=excluded.title,fetched=excluded.fetched,
+                excerpt=excluded.excerpt,status=excluded.status WHERE sources.status!='OK'""",
+                           [(key, s["url"], s["title"], s["fetched"], s["excerpt"], s["status"]) for s in sources])
+            if not any(s["status"] == "OK" for s in sources):
+                db.execute("UPDATE jobs SET search=? WHERE task_id=?", (search, key))
+                self.insufficient(db, key)
+                return
+            db.execute("""UPDATE jobs SET search=?,phase='SCRIPT_DRAFTING',due=0,lease=NULL,
+                          attempts=0 WHERE task_id=?""", (search, key))
+            self.state(db, key, "SCRIPT_DRAFTING", search)
+
+    def insufficient(self, db, key):
+        db.execute("""UPDATE jobs SET phase='RESEARCHING',due=NULL,lease=NULL,
+                      reason='RESEARCH_INSUFFICIENT' WHERE task_id=?""", (key,))
+        self.state(db, key, "PAUSED", "RESEARCH_INSUFFICIENT")
+        db.execute("INSERT OR IGNORE INTO pause_notices(task_id) VALUES(?)", (key,))
+
+    def add_sources(self, job, rows, status):
+        with self.connection(True) as db:
+            self.owned(db, job)
+            db.executemany("INSERT OR IGNORE INTO sources VALUES(?,?,?,?,?,?)",
+                           [(job["task_id"], s["url"], s["title"], s["fetched"], s["excerpt"], s["status"])
+                            for s in rows])
+            self.event(db, job["task_id"], job["creator_id"], "additional_research", status)
+
+    def notice(self):
+        with self.connection(True) as db:
+            row = db.execute("""SELECT n.id,n.task_id,j.channel FROM pause_notices n
+                JOIN jobs j USING(task_id) WHERE n.due<=? AND j.reason='RESEARCH_INSUFFICIENT'
+                ORDER BY n.id LIMIT 1""", (time.time(),)).fetchone()
+            if row:
+                db.execute("UPDATE pause_notices SET due=? WHERE id=?", (time.time()+120, row["id"]))
+            return row
+
+    def notified(self, notice_id):
+        with self.connection(True) as db:
+            db.execute("DELETE FROM pause_notices WHERE id=?", (notice_id,))
+
+    @staticmethod
+    def budget(db, key, daily, maximum):
+        if db.execute("SELECT count(*) FROM calls WHERE day=?", (now()[:10],)).fetchone()[0] >= daily:
+            return "DAILY_LIMIT"
+        if db.execute("SELECT count(*) FROM calls WHERE task_id=?", (key,)).fetchone()[0] >= maximum:
+            return "TASK_LIMIT"
+
+    def reserve(self, job, model, daily, maximum):
+        with self.connection(True) as db:
+            self.owned(db, job)
+            day = now()[:10]
+            key = job["task_id"]
+            limit = self.budget(db, key, daily, maximum)
+            if limit:
+                return limit
+            return db.execute("INSERT INTO calls(task_id,day,model,status) VALUES(?,?,?,'STARTED')",
+                              (key, day, model)).lastrowid
+
+    @staticmethod
+    def candidates(db, key):
+        rows = db.execute("SELECT * FROM draft_candidates WHERE task_id=? ORDER BY round", (key,)).fetchall()
+        return max(rows, key=lambda r: r["score"]), [row["score"] for row in rows]
+
+    def release_best(self, db, job, reason):
+        key = job["task_id"]
+        best, scores = self.candidates(db, key)
+        brief = json.loads(best["body"])
+        brief["improvement"] = dict(scores=scores, selected_round=best["round"], reason=reason)
+        script = json.dumps(brief, ensure_ascii=False, indent=2)
+        if not db.execute("""UPDATE tasks SET script=?,script_version=1,status=?,updated_at=?
+                              WHERE task_id=? AND script_version=0""", (script, WAITING, now(), key)).rowcount:
+            raise InvalidAction("Draft already published")
+        self.publish(db, key, job["creator_id"], 1, script, job["channel"])
+        self.event(db, key, job["creator_id"], "improvement_finished", reason)
+        db.execute("""UPDATE jobs SET phase='SCRIPT_DRAFTING',due=NULL,reason=NULL,
+                      lease=NULL,attempts=0 WHERE task_id=?""", (key,))
+
+    def checkpoint(self, db, job, result, settings):
+        key = job["task_id"]
+        current = job.get("round", 0)
+        score = result["quality"]["score"]
+        db.execute("INSERT INTO draft_candidates VALUES(?,?,?,?)",
+                   (key, current, score, json.dumps(result, ensure_ascii=False)))
+        self.event(db, key, job["creator_id"], "draft_scored", f"{current}:{score}")
+        maximum = min(job["options"]["improvement_rounds"], settings.improvement_rounds, MAX_ROUNDS)
+        reason = self.budget(db, key, settings.daily, settings.maximum)
+        if score >= TARGET:
+            reason = "TARGET_MET"
+        elif current >= maximum:
+            reason = "ROUND_LIMIT"
+        elif current and score <= json.loads(job["script"])["quality"]["score"]:
+            reason = "NO_GAIN"
+        if reason:
+            self.release_best(db, job, reason)
+        else:
+            self.state(db, key, PHASE, str(current + 1))
+            db.execute("""UPDATE jobs SET phase=?,due=0,lease=NULL,attempts=0,reason=NULL
+                          WHERE task_id=?""", (PHASE, key))
+
+    def complete(self, job, result=None, error=None, retry=False, call=None, metrics=(0, 0, 0), settings=None):
+        with self.connection(True) as db:
+            self.owned(db, job)
+            key = job["task_id"]
+            if call:
+                db.execute("UPDATE calls SET status=?,latency_ms=?,input_tokens=?,output_tokens=? WHERE id=?",
+                           (error or "OK", *metrics, call))
+            due = None
+            if error and job["phase"] == PHASE:
+                self.release_best(db, job, error)
+                return
+            if (not error and settings and not job["script_version"]
+                    and job["options"].get("improvement_rounds", 0) > 0):
+                self.checkpoint(db, job, result, settings)
+                return
+            if error == "RESEARCH_INSUFFICIENT":
+                self.insufficient(db, key)
+                return
+            if error:
+                if retry:
+                    due = time.time() + 10 * 2 ** min(job["attempts"], 5)
+                self.state(db, key, "RETRY_PENDING" if retry else "PAUSED", error)
+            else:
+                version = job["script_version"] + 1
+                script = json.dumps(result, ensure_ascii=False, indent=2)
+                db.execute("UPDATE tasks SET script=?,script_version=?,status=?,updated_at=? WHERE task_id=?",
+                           (script, version, WAITING, now(), key))
+                self.publish(db, key, job["creator_id"], version, script, job["channel"])
+            db.execute("UPDATE jobs SET due=?,reason=?,lease=NULL,attempts=attempts+1 WHERE task_id=?",
+                       (due, error, key))
+
+    def resume(self, key, urls=None):
+        with self.connection(True) as db:
+            row = db.execute("""SELECT j.* FROM jobs j JOIN tasks t USING(task_id)
+                WHERE task_id=? AND t.status='PAUSED' AND due IS NULL AND reason IS NOT NULL
+                AND lease IS NULL""", (key,)).fetchone()
+            if not row:
+                raise InvalidAction("Task chưa tạm dừng.")
+            options = json.loads(row["options"])
+            phase = row["phase"]
+            if urls:
+                options["urls"] = urls
+            if urls or not db.execute("SELECT 1 FROM sources WHERE task_id=? AND status='OK'", (key,)).fetchone():
+                phase = "RESEARCHING"
+            db.execute("""UPDATE jobs SET due=0,reason=NULL,attempts=0,phase=?,options=?
+                          WHERE task_id=?""", (phase, json.dumps(options), key))
+            db.execute("DELETE FROM pause_notices WHERE task_id=?", (key,))
+            self.state(db, key, "RETRY_PENDING", "manual")
+
+    def status_snapshot(self, key):
+        with self.connection() as db:
+            return db.execute("""SELECT t.task_id,t.topic,t.status,t.script_version,j.phase,j.search,j.reason,
+                                 w.engine,w.sync_due FROM tasks t LEFT JOIN jobs j USING(task_id)
+                                 LEFT JOIN workflow_threads w USING(task_id)
+                                 WHERE t.task_id=?""", (key.upper(),)).fetchone()
+
+    def review_copy(self, key, version=None):
+        with self.connection() as db:
+            row = db.execute("""SELECT v.task_id,v.version,v.script FROM script_versions v
+                JOIN tasks t USING(task_id) WHERE v.task_id=? AND v.version=COALESCE(?,t.script_version)""",
+                             (key.upper(), version)).fetchone()
+            if not row:
+                raise InvalidAction("Không tìm thấy phiên bản kịch bản.")
+            return row
+
+    def job_info(self, key):
+        with self.connection() as db:
+            return db.execute("SELECT reason,search FROM jobs WHERE task_id=?", (key,)).fetchone()
+

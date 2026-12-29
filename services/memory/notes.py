@@ -1,0 +1,107 @@
+"""Local admin-curated notes. Only opted-in editorial preferences may enter prompts."""
+
+import re
+import time
+import unicodedata
+
+from core.exceptions import InvalidAction
+
+
+def normalize(text):
+    return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
+
+
+def preferences(store, job):
+    guild = job["options"].get("memory_guild")
+    if not guild:
+        return {}
+    with store.connection() as db:
+        return dict(
+            db.execute(
+                """SELECT key,note FROM channel_memory WHERE guild=? AND owner=?
+            AND key IN ('PROFILE','STYLE') AND expires>?""",
+                (guild, job["creator_id"], int(time.time())),
+            )
+        )
+
+
+def purge(store):
+    with store.connection(True) as db:
+        db.execute("DELETE FROM channel_memory WHERE expires<=?", (int(time.time()),))
+
+
+def lookup(store, guild, owner, query="", *, duplicate=False):
+    query = normalize(query)
+    with store.connection() as db:
+        rows = db.execute(
+            """SELECT key,topic,version,note,expires FROM channel_memory
+            WHERE guild=? AND owner=? AND expires>? ORDER BY expires DESC,rowid DESC""",
+            (guild, owner, int(time.time())),
+        )
+        matches = []
+        for row in rows:
+            if duplicate:
+                if not query or not row["version"] or normalize(row["topic"]) != query:
+                    continue
+            elif query not in normalize(" ".join((row["key"], row["topic"], row["note"]))):
+                continue
+            matches.append(dict(row))
+            if len(matches) == 5:
+                break
+        return matches
+
+
+def manage(store, guild, owner, action, key="", note="", days=30):
+    key = key.strip().upper()
+    note = note.strip()
+    if action == "search":
+        rows = lookup(store, guild, owner, key)
+        return (
+            "\n".join(
+                f"{r['key']} · {r['topic'][:90]} · v{r['version']} · <t:{r['expires']}:d>" for r in rows
+            )
+            or "Không có kết quả."
+        )
+    if key not in ("PROFILE", "STYLE") and not re.fullmatch("AVG-[A-F0-9]{8}", key):
+        raise InvalidAction("Nhập PROFILE, STYLE hoặc mã task đã duyệt.")
+    now = int(time.time())
+    scope = (guild, owner, key)
+    with store.connection(True) as db:
+        db.execute("DELETE FROM channel_memory WHERE expires<=?", (now,))
+        row = db.execute("SELECT * FROM channel_memory WHERE guild=? AND owner=? AND key=?", scope).fetchone()
+        if action == "save":
+            if not 1 <= days <= 90 or not 1 <= len(note) <= 800:
+                raise InvalidAction("Ghi chú 1–800 ký tự, lưu 1–90 ngày.")
+            topic, version = key, 0
+            if key.startswith("AVG-"):
+                task = db.execute(
+                    """SELECT topic,script_version FROM tasks WHERE task_id=? AND creator_id=?
+                    AND status='SCRIPT_APPROVED' AND script_version>0""",
+                    (key, owner),
+                ).fetchone()
+                if not task:
+                    raise InvalidAction("Chỉ lưu task đã duyệt của bạn.")
+                topic, version = task
+            if (
+                not row
+                and db.execute(
+                    "SELECT count(*) FROM channel_memory WHERE guild=? AND owner=?", (guild, owner)
+                ).fetchone()[0]
+                >= 200
+            ):
+                raise InvalidAction("Đã đủ 200 mục. Hãy xóa ghi chú cũ.")
+            db.execute(
+                """INSERT INTO channel_memory(guild,owner,key,topic,version,note,expires)
+                VALUES(?,?,?,?,?,?,?) ON CONFLICT(guild,owner,key) DO UPDATE SET
+                topic=excluded.topic,version=excluded.version,note=excluded.note,expires=excluded.expires""",
+                (*scope, topic, version, note, now + days * 86400),
+            )
+            return f"Đã lưu {key} trong {days} ngày."
+        if not row:
+            return "Không tìm thấy mục này."
+        if action == "delete":
+            db.execute("DELETE FROM channel_memory WHERE guild=? AND owner=? AND key=?", scope)
+            return f"Đã xóa {key} khỏi bộ nhớ."
+        if action == "view":
+            return f"{key} · {row['topic'][:180]} · v{row['version']} · <t:{row['expires']}:d>\n{row['note']}"
+        raise InvalidAction("Thao tác không hợp lệ.")

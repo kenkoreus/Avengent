@@ -1,0 +1,240 @@
+import asyncio
+import time
+from typing import Literal
+
+import discord
+
+from core.exceptions import InvalidAction
+from core.logging import log
+from infrastructure.projects import prepare_project
+from integrations.discord.delivery import review_package
+from integrations.discord.interactions import attachment_text, authorized, report
+from services.memory.notes import lookup, manage
+from services.research.sources import references as parse_urls
+
+
+def register(bot):
+    @bot.tree.command(
+        name="memory", description="Ghi chú nội bộ · PROFILE, STYLE hoặc mã task đã duyệt", guild=bot.guild
+    )
+    async def memory(
+        interaction: discord.Interaction,
+        action: Literal["search", "view", "save", "delete"],
+        key: str = "",
+        note: str = "",
+        days: discord.app_commands.Range[int, 1, 90] = 30,
+    ):
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        result = await asyncio.to_thread(manage, bot.store, bot.guild.id, bot.admin, action, key, note, days)
+        await interaction.edit_original_response(
+            content=discord.utils.escape_markdown(result)[:1900],
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    def quota_text(snapshot):
+        reset = snapshot["reset"]
+        text = (
+            f"Hạn mức nội bộ AVENGENT · Đã dùng {snapshot['used']}/{bot.settings.daily} lượt\n"
+            f"Nội bộ: Còn {snapshot['internal_remaining']} · Google: Còn {snapshot['google_remaining']}\n"
+            f"Làm mới <t:{reset}:F> (<t:{reset}:R>)"
+        )
+        text += (
+            f"\n60 giây · RPM {snapshot['rpm']}/{bot.settings.rpm} · TPM dự trù {snapshot['tpm']}/{bot.settings.tpm}"
+            "\nNgày theo giờ Pacific. Xem quota thực tế của Google trong AI Studio."
+        )
+        if snapshot["task"] is not None:
+            text += f"\nTask · {snapshot['task']}/{bot.settings.maximum} lượt trong toàn bộ vòng đời"
+        return text
+
+    @bot.tree.error
+    async def command_error(interaction, error):
+        await report(interaction, getattr(error, "original", error))
+
+    @bot.tree.command(name="create-video", description="Giao một chủ đề video cho AVENGENT", guild=bot.guild)
+    @discord.app_commands.describe(
+        use_memory="Gửi PROFILE và STYLE hiện hành cho Gemini khi viết và sửa. Mặc định tắt."
+    )
+    async def create_video(
+        interaction: discord.Interaction,
+        topic: str,
+        instructions: str = "",
+        references: str = "",
+        attachment: discord.Attachment = None,
+        duration: discord.app_commands.Range[int, 1, 15] = 3,
+        language: str = "Vietnamese",
+        use_memory: bool = False,
+    ):
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer()
+        options = None
+        if bot.settings:
+            if (
+                not topic.strip()
+                or len(topic) > 500
+                or len(instructions) > 3000
+                or not 1 <= len(language.strip()) <= 40
+            ):
+                raise InvalidAction("Topic 1–500, instructions ≤3000, language 1–40.")
+            options = dict(
+                urls=parse_urls(references),
+                language=language,
+                minutes=duration,
+                improvement_rounds=bot.settings.improvement_rounds,
+                material=await attachment_text(attachment),
+            )
+            if use_memory:
+                options["memory_guild"] = bot.guild.id
+        elif use_memory or references or attachment or duration != 3 or language != "Vietnamese":
+            raise InvalidAction("AI_ENABLED=false")
+        task_id = await asyncio.to_thread(
+            bot.store.create, bot.admin, topic, instructions, options, interaction.channel_id
+        )
+        try:
+            if bot.projects is not None:
+                await asyncio.to_thread(prepare_project, bot.projects, task_id)
+        except (OSError, ValueError) as exc:
+            # The task is already committed. Never suggest submitting it twice.
+            log("project_directory_failed", exc, task=task_id)
+        try:
+            previous = await asyncio.to_thread(
+                lookup, bot.store, bot.guild.id, bot.admin, topic, duplicate=True
+            )
+            if previous:
+                await interaction.followup.send(
+                    "Chủ đề trùng với ghi chú đã duyệt: "
+                    + ", ".join(r["key"] for r in previous)
+                    + ". Task mới vẫn được giữ.",
+                    ephemeral=True,
+                )
+        except Exception as exc:
+            log("memory_lookup_failed", exc, task=task_id)
+        if options:
+            await interaction.edit_original_response(
+                content=f"📥 **{task_id}** — NEW · Đã xếp hàng. Dùng /status."
+            )
+            return
+        await interaction.edit_original_response(
+            content=(
+                f"📥 **{task_id}** — {discord.utils.escape_markdown(topic[:180])}\n"
+                "Trạng thái: `NEW`\nDùng `/submit-script` để đưa kịch bản vào bước duyệt. Research tự động chưa được kết nối."
+            )
+        )
+
+    @bot.tree.command(name="status", description="Xem trạng thái công việc", guild=bot.guild)
+    async def status(interaction: discord.Interaction, task_id: str):
+        if not await authorized(interaction):
+            return
+        started = time.monotonic()
+        try:
+            await interaction.response.defer(ephemeral=True)
+        except Exception as exc:
+            log(
+                "status_failed",
+                exc,
+                stage="ack",
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+                http_status=getattr(exc, "status", None),
+                discord_code=getattr(exc, "code", None),
+            )
+            raise
+        created = getattr(interaction, "created_at", None)
+        log(
+            "status_ack",
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+            age_ms=int((time.time() - created.timestamp()) * 1000) if created else None,
+        )
+        row = await asyncio.to_thread(bot.store.status_snapshot, task_id)
+        msg = "Không có task này."
+        if row:
+            msg = (
+                f"**{row['task_id']}** — {discord.utils.escape_markdown(row['topic'][:180])}\n"
+                f"Trạng thái: `{row['status']}` | Script v{row['script_version']}"
+            )
+            if row["phase"]:
+                msg += f"\n{row['search'] or 'SEARCH_PENDING'} · {row['reason'] or ''}"
+            msg += f"\nEngine · {row['engine']}"
+            if row["reason"] == "DAILY_LIMIT" and bot.settings:
+                snapshot = await asyncio.to_thread(bot.store.quota, bot.settings, row["task_id"])
+                msg += (
+                    "\n" + quota_text(snapshot) + "\nBot tự tiếp tục sau khi đổi ngày Pacific nếu còn lượt."
+                )
+            if row["sync_due"] is not None:
+                msg += " · Đang đồng bộ checkpoint"
+        try:
+            await interaction.edit_original_response(content=msg)
+        except Exception as exc:
+            log(
+                "status_failed",
+                exc,
+                stage="edit",
+                http_status=getattr(exc, "status", None),
+                discord_code=getattr(exc, "code", None),
+            )
+            raise
+
+    if bot.settings:
+
+        @bot.tree.command(name="quota", description="Hạn mức nội bộ và thời điểm làm mới", guild=bot.guild)
+        async def quota(interaction: discord.Interaction, task_id: str = ""):
+            if not await authorized(interaction):
+                return
+            await interaction.response.defer(ephemeral=True)
+            snapshot = await asyncio.to_thread(bot.store.quota, bot.settings, task_id.strip().upper())
+            await interaction.edit_original_response(content=quota_text(snapshot))
+
+        @bot.tree.command(
+            name="quality", description="Xem báo cáo chất lượng, không gọi Gemini", guild=bot.guild
+        )
+        async def quality(interaction: discord.Interaction, task_id: str, version: int = None):
+            if not await authorized(interaction):
+                return
+            await interaction.response.defer(ephemeral=True)
+            row = await asyncio.to_thread(bot.store.review_copy, task_id, version)
+            summary, files = await asyncio.to_thread(
+                review_package, row["task_id"], row["version"], row["script"]
+            )
+            await interaction.edit_original_response(content=summary, attachments=files)
+
+        @bot.tree.command(name="resume", description="Resume a paused AI task", guild=bot.guild)
+        async def resume(interaction: discord.Interaction, task_id: str, references: str = ""):
+            if not await authorized(interaction):
+                return
+            await interaction.response.defer(ephemeral=True)
+            await asyncio.to_thread(bot.store.resume, task_id.upper(), parse_urls(references))
+            await interaction.edit_original_response(content="Đã xếp hàng.")
+
+    @bot.tree.command(name="queue", description="Xem 10 công việc gần nhất", guild=bot.guild)
+    async def queue(interaction: discord.Interaction):
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        rows = await asyncio.to_thread(bot.store.recent)
+        msg = "\n".join(
+            f"`{r['task_id']}` `{r['status']}` {discord.utils.escape_markdown(r['topic'][:70])}" for r in rows
+        )
+        await interaction.edit_original_response(content=msg or "Chưa có task.")
+
+    @bot.tree.command(name="submit-script", description="Đưa kịch bản vào bước duyệt", guild=bot.guild)
+    async def submit_script(interaction: discord.Interaction, task_id: str, script: str):
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        version = await asyncio.to_thread(
+            bot.store.submit, task_id.upper(), bot.admin, script, interaction.channel_id
+        )
+        await interaction.edit_original_response(
+            content=f"Đã lưu v{version}. Bot sẽ gửi yêu cầu duyệt và tự thử lại nếu lỗi."
+        )
+
+    @bot.tree.command(
+        name="retry-approval", description="Gửi lại yêu cầu duyệt trong kênh này", guild=bot.guild
+    )
+    async def retry_approval(interaction: discord.Interaction, task_id: str):
+        if not await authorized(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        await asyncio.to_thread(bot.store.retry, task_id.upper(), bot.admin, interaction.channel_id)
+        await interaction.edit_original_response(content="Đã xếp hàng gửi lại yêu cầu duyệt.")

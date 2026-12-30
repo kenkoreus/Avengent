@@ -11,10 +11,20 @@ AVENGENT researches topics, drafts scripts and supports local narration, video e
 
 ## Windows 11 setup
 
+Từ PowerShell ở thư mục dự án, dùng Python 3.12 x64 và Python Launcher. Dừng bot và sao lưu dữ liệu trước khi cập nhật. Trên máy mới, điền cấu hình Discord vào `.env` sau bước cài đặt.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\setup.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\doctor.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1 -CheckOnly
+```
+
+Bỏ `-CheckOnly` khi muốn chạy bot thật và tiếp tục các tác vụ đang chờ. Xem [tùy chọn vận hành](docs/SETUP_WINDOWS.md#công-cụ-vận-hành) cho kiểm tra API, test và cài đặt từng phần.
+
 Stop any running bot before switching versions. Keep a backup of the stopped SQLite database including any WAL files. Run from the project root with Python 3.12.
 
 ```powershell
-Set-Location D:\ThinhNQ\Avengent
+# Open PowerShell in the directory containing main.py.
 if (!(Test-Path .venv)) { py -3.12 -m venv .venv }
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 if (!(Test-Path .env)) { Copy-Item .env.example .env }

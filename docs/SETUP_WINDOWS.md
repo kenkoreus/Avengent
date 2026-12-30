@@ -11,6 +11,44 @@ Dùng PowerShell tại thư mục có `main.py`. Git bỏ qua `.venv/` và `.ven
 
 Giữ đúng tên thư mục bên trên. Bot gọi trực tiếp từng `Scripts\python.exe`. Muốn tái tạo đầy đủ tính năng của máy phát triển, làm cả bốn phần.
 
+## Công cụ vận hành
+
+Dừng bot và sao lưu theo phần 1 trước khi nâng cấp. Cài Python 3.12 x64 kèm Python Launcher trên máy mới. Mở PowerShell tại thư mục có `main.py`. Các script tự tìm thư mục dự án theo vị trí của chúng. Dùng cùng tài khoản Windows khi cài đặt và chạy bot để dùng chung cache VieNeu.
+
+```powershell
+.\setup.ps1
+.\doctor.ps1
+.\start.ps1 -CheckOnly
+```
+
+Nếu PowerShell chặn script cục bộ, gọi từng tệp với chính sách chỉ áp dụng cho tiến trình đó. Không cần thay đổi chính sách toàn máy.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\setup.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\doctor.ps1 -Online -Strict
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1 -CheckOnly
+```
+
+### Cài đặt
+
+`setup.ps1` tạo môi trường còn thiếu, đồng bộ bốn bộ thư viện gồm Ruff và Torch CPU, kiểm tra phụ thuộc và chỉ sao chép `.env.example` nếu chưa có `.env`. Script giữ cấu hình và OAuth hiện có. Nó không lấy dữ liệu máy khác, không đăng nhập OAuth và không khởi động bot.
+
+Nếu thiếu FFmpeg hoặc FFprobe, script tải bản Windows Essentials 9.1 từ Gyan, đối chiếu SHA-256 và đặt chương trình vào `data/bin`. Nếu nguồn tải thay đổi, làm theo phần 3. Script cũng chuẩn bị CLIP, đa ngôn ngữ, LAION, Whisper Base và tạo mẫu VieNeu trong thư mục tạm. Lần đầu cần mạng, dung lượng đĩa và thời gian tải model.
+
+- `-SkipModels` bỏ qua phần tải và thử model, vẫn cài thư viện.
+- `-SkipFFmpeg` bỏ qua cài đặt và kiểm tra FFmpeg.
+- Nếu môi trường đã có sai phiên bản Python, giữ bản sao rồi tạo lại theo phần 2.
+
+### Kiểm tra và chạy
+
+`doctor.ps1` mặc định hoạt động ngoại tuyến. Script kiểm tra các môi trường, tổng hợp giọng thử, kiểm tra model, bộ mã hóa, cấu hình bot, sự hiện diện của file OAuth và thực hiện SQLite quick_check chỉ đọc. Database mới chưa tạo được ghi nhận ở mức INFO.
+
+- `-Online` kiểm tra quyền đọc máy chủ Discord, billing Gemini nếu bật AI và quyền đọc YouTube, Analytics. Không sinh kịch bản hay tải video lên.
+- `-Tests` chạy thêm `unittest discover`. Bài test render có thể mất vài phút.
+- `-Strict` coi cả cảnh báo là lỗi, kể cả thiếu model hay OAuth tùy chọn. Kiểm tra `$LASTEXITCODE` sau khi chạy. Mã 0 là thành công.
+
+`start.ps1 -CheckOnly` kiểm tra cấu hình, khởi tạo bot và kiểm tra database chính mà không kết nối Discord. Chạy `.\start.ps1` để khởi động thật. Khi PowerShell giới hạn script, dùng dòng cuối của ví dụ trên và bỏ `-CheckOnly`. Nhấn Ctrl+C để dừng. Khóa ngăn hai phiên `start.ps1` trong cùng thư mục. Không chạy đồng thời với `python main.py` hay bot khác dùng cùng token.
+
 ## 1. Chọn cách bắt đầu
 
 **Máy mới.** Cài Git và Python 3.12 x64 có Python Launcher. Clone nhánh `main`, thay đường dẫn bằng URL repository của bạn. Nếu đã clone, chỉ cần mở PowerShell ở thư mục dự án.

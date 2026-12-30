@@ -1,11 +1,13 @@
-# AVENGENT Discord Command Center | Sprint 3
+# AVENGENT Discord Command Center
+
+**[Hướng dẫn sau khi clone hoặc pull Git trên Windows 11](docs/SETUP_WINDOWS.md)** — tạo lại bốn môi trường Python theo tính năng, tải model, kiểm tra FFmpeg và giữ dữ liệu cũ.
 
 [Roadmap](ROADMAP.md) | [LangGraph setup and rollback](docs/LANGGRAPH.md) | [Kiến trúc và hướng dẫn phát triển](docs/ARCHITECTURE.md)
 
 WORKFLOW_ENGINE defaults to langgraph for new AI tasks. Existing tasks retain their original engine. Both modes use the same business database and guarded generation steps.
 
 
-AVENGENT researches a topic and drafts a reviewable YouTube brief. A single Discord admin controls intake and approval. Script approval queues offline voice synthesis and a second admin review. There is no video production, upload or analytics.
+AVENGENT researches topics, drafts scripts and supports local narration, video editing and visual review. Discord admins control approvals. YouTube upload and analytics require separate configuration.
 
 ## Windows 11 setup
 
@@ -561,7 +563,7 @@ Cài một lần trên Windows với Python 3.12, cần mạng để tải gói 
 
 ```powershell
 .\.venv\Scripts\python.exe -m venv .venv-vision
-.\.venv-vision\Scripts\python.exe -m pip install onnxruntime==1.32.0 tokenizers==0.22.2 numpy==2.6.0
+.\.venv-vision\Scripts\python.exe -m pip install -r requirements-vision.txt
 .\.venv\Scripts\python.exe -m tools.setup_vision
 ```
 
@@ -582,7 +584,7 @@ Với Kinetic, chọn `/video action:render` với `highlight:True` và `word_sy
 ```powershell
 .\.venv\Scripts\python.exe -m venv .venv-align
 .\.venv-align\Scripts\python.exe -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0
-.\.venv-align\Scripts\python.exe -m pip install openai-whisper==20250625
+.\.venv-align\Scripts\python.exe -m pip install -r requirements-align.txt
 .\.venv-align\Scripts\python.exe -c "import whisper; whisper._download(whisper._MODELS['base'],'data/models/align',False); print('checksum OK')"
 ```
 

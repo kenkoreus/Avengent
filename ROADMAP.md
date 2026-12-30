@@ -176,6 +176,88 @@ Bản thử cục bộ `reports/kinetic-benchmark/d25821ecaeb7` dùng dữ liệ
 - [x] CLIP ViT-B/32 INT8 chạy CPU để xếp hạng ảnh và khung WebM trong /visual direct. Thử cục bộ 4 ảnh và 3 đoạn cắt từ demo, chưa đánh giá chuyển động phức tạp.
 - [ ] Đánh giá mức phù hợp của clip thực tế với lời thoại sau khi kiểm tra giấy phép.
 
+## Giai đoạn tiếp theo · Sprint 9–17
+
+Các mục dưới đây là kế hoạch. Giữ luồng Discord hiện có trong khi bổ sung web. Từ Sprint 9, mỗi kết quả mới cần xác định được agent tạo ra nó, lần chạy và phiên bản để dashboard có thể tổng hợp mà vẫn phân tách dữ liệu.
+
+## Sprint 9 · AI đánh giá video
+
+- [ ] Trích khung hình theo shot, đối chiếu lời thoại, phụ đề và tư liệu bằng mô hình đa phương thức.
+- [ ] Báo lỗi theo mốc thời gian, tách điểm kỹ thuật khỏi nhận xét về nội dung và thẩm mỹ.
+- [ ] Thử sửa cảnh trong giới hạn ngân sách, so sánh trước và sau, giữ bản cũ để admin có thể khôi phục.
+- [ ] Đối chiếu nhận xét AI với đánh giá của người xem thử trên 3–5 video hoàn chỉnh.
+
+## Sprint 10 · Nghiên cứu và kiểm chứng
+
+- [ ] Hoàn thành phần còn mở của Sprint 2.8 về nguồn độc lập, ngày xuất bản và đối chiếu nhận định đa ngôn ngữ.
+- [ ] Hiển thị bằng chứng theo từng nhận định, đánh dấu mâu thuẫn và thông tin chưa xác minh.
+- [ ] Thử kho kiến thức cục bộ có tìm kiếm ngữ nghĩa, lưu nguồn và thời hạn kiểm tra lại.
+
+## Sprint 11 · Kịch bản và cách kể chuyện
+
+- [ ] Thêm mẫu kịch bản theo thể loại, chọn cách mở đầu, ví dụ xuyên suốt và kết thúc.
+- [ ] So sánh các phương án trong ngân sách, phát hiện lặp ý và câu văn máy móc.
+- [ ] Dùng thời lượng giọng thật để đề xuất sửa các đoạn lệch nhịp, giữ bước duyệt kịch bản.
+
+## Sprint 12 · Nâng cấp Visual Director
+
+- [ ] Chọn giữa footage, ảnh, sơ đồ, biểu đồ và hoạt họa theo từng ý trong lời thoại.
+- [ ] Thử sinh ảnh cục bộ tùy chọn và giữ phong cách nhất quán giữa các cảnh.
+- [ ] Theo dõi quyền sử dụng và lịch sử dùng tư liệu giữa các video, đề xuất thay cảnh trùng hoặc sai ngữ cảnh.
+
+## Sprint 13 · Giọng đọc và âm thanh
+
+- [ ] Thêm từ điển phát âm, xử lý tên riêng, số, thuật ngữ và khoảng nghỉ tiếng Việt.
+- [ ] Dùng Whisper đối chiếu lời đọc, tạo lại câu bị sai và kiểm tra đồng bộ sau khi ghép.
+- [ ] Kiểm tra độ lớn âm thanh, méo tiếng và tự giảm nhạc nền khi có lời thoại.
+
+## Sprint 14 · Học từ phản hồi
+
+- [ ] Chuyển phản hồi tự do thành đề xuất chỉnh sửa có ví dụ trước và sau.
+- [ ] Admin duyệt, sửa hoặc thu hồi bài học theo agent và kênh. Không tự áp dụng sang agent khác.
+- [ ] Ghi lại bài học đã dùng trong từng phiên bản và đo tỷ lệ lỗi tái diễn.
+
+## Sprint 15 · Phát triển kênh YouTube
+
+- [ ] So sánh CTR và tỷ lệ giữ chân theo chủ đề, độ dài và tuổi video. Nêu rõ dữ liệu thiếu.
+- [ ] Xác định đoạn mất người xem khi có dữ liệu, đề xuất thử tiêu đề, thumbnail hoặc cách mở đầu mới.
+- [ ] Đề xuất lịch nội dung và chủ đề tiếp theo, kiểm tra trùng lặp trước khi admin duyệt.
+
+## Sprint 16 · Web dashboard quản lý nhiều agent
+
+[Kế hoạch chi tiết, ma trận quyền và tiêu chí nghiệm thu](docs/SPRINT_16_DASHBOARD.md)
+
+### 16A · Tài khoản và quyền truy cập
+
+- [ ] Đăng nhập, đăng xuất, hết hạn và thu hồi phiên. Người chưa đăng nhập không xem được kết quả.
+- [ ] Cấp Viewer hoặc Admin theo từng agent. Kiểm tra quyền tại API và khi mở file trực tiếp.
+
+### 16B · Danh mục agent và kết quả
+
+- [ ] Đăng ký nhiều agent, mô tả các thao tác và loại kết quả từng agent hỗ trợ. Tích hợp Avengent đầu tiên.
+- [ ] Trang tổng quan và trang riêng từng agent. Viewer tìm, lọc và mở kết quả admin đã chia sẻ.
+- [ ] Admin chọn phiên bản chia sẻ hoặc thu hồi. Bản nháp và phiên bản mới mặc định chỉ admin thấy.
+
+### 16C · Vận hành dành cho admin
+
+- [ ] Tạo, sửa, chạy, tạm dừng, tiếp tục và thử lại tác vụ theo khả năng của agent.
+- [ ] Duyệt hoặc yêu cầu sửa theo phiên bản, điều chỉnh cấu hình và xem lịch sử thao tác.
+- [ ] Web và Discord dùng chung nghiệp vụ. Chặn lệnh trùng, duyệt bản cũ và giữ xác nhận riêng khi xuất bản.
+
+### 16D · Nghiệm thu nhiều agent
+
+- [ ] Chạy Avengent cùng một agent mẫu xuất báo cáo văn bản, không phụ thuộc quy trình video.
+- [ ] Kiểm thử chéo vai trò, agent, phiên và đường dẫn file. Thu hồi quyền phải có hiệu lực với phiên đang mở.
+- [ ] Kiểm tra khi một agent mất kết nối, các agent còn lại và Discord vẫn vận hành.
+
+## Sprint 17 · Vận hành và độ tin cậy
+
+- [x] Thêm setup.ps1, doctor.ps1 và start.ps1 cho Windows, kiểm tra môi trường sau khi pull.
+- [ ] Giới hạn số tác vụ đồng thời, CPU, GPU, RAM và ngân sách API theo agent.
+- [ ] Phân phối tác vụ giữa nhiều máy, khôi phục sau khi worker ngắt và chống thực thi trùng.
+- [ ] Tự động sao lưu, thử khôi phục, cảnh báo dung lượng và dọn file trung gian theo chính sách lưu giữ.
+- [ ] Theo dõi sức khỏe, chi phí và lỗi theo agent trên dashboard, có phương án quay lại phiên bản trước.
+
 ## Nghiệm thu thực tế
 - [x] Kiểm tra FFprobe và SRT trên video dài 5 phút, dữ liệu thử riêng.
 - [ ] Duyệt thủ công quyền ảnh, lời thoại và phụ đề trong Discord thật

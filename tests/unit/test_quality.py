@@ -96,7 +96,7 @@ class ReviewCommand(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.bot = AgentBot(1, 2, Path(temp.name) / "local.db", Settings("gemini-mock", "dummy", maximum=1))
+        self.bot = AgentBot(1, 2, Path(temp.name) / "local.db", Settings("gemini-3.1-flash-lite", "dummy", maximum=1))
         self.db = self.bot.store
         self.db.setup()
         self.key = self.db.create(2, "topic", "", {}, 4)

@@ -63,9 +63,44 @@ CREATE TABLE IF NOT EXISTS channel_memory (
     topic TEXT NOT NULL, version INTEGER NOT NULL, note TEXT NOT NULL,
     expires INTEGER NOT NULL, PRIMARY KEY(guild,owner,key)
 );
+CREATE TABLE IF NOT EXISTS growth_lessons (
+    guild INTEGER NOT NULL, owner INTEGER NOT NULL, task_id TEXT NOT NULL,
+    code TEXT NOT NULL, rule TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(guild,owner,task_id,approved));
+CREATE TRIGGER IF NOT EXISTS drop_pending_lesson AFTER DELETE ON growth_proposals
+BEGIN
+    DELETE FROM growth_lessons WHERE guild=OLD.guild AND owner=OLD.owner
+        AND task_id=OLD.task_id AND approved=0;
+END;
+CREATE TRIGGER IF NOT EXISTS drop_approved_lesson AFTER DELETE ON channel_memory
+BEGIN
+    DELETE FROM growth_lessons WHERE guild=OLD.guild AND owner=OLD.owner
+        AND task_id=OLD.key AND approved=1;
+END;
 CREATE INDEX IF NOT EXISTS memory_expiry ON channel_memory(expires);
 CREATE TABLE IF NOT EXISTS quota_windows (
     call_id INTEGER PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
     started INTEGER NOT NULL, tokens INTEGER NOT NULL CHECK(tokens>=0)
 );
 CREATE INDEX IF NOT EXISTS quota_started ON quota_windows(started);
+CREATE TABLE IF NOT EXISTS voice_jobs (
+ task_id TEXT NOT NULL, version INTEGER NOT NULL, script_version INTEGER NOT NULL,
+ channel INTEGER NOT NULL, state TEXT NOT NULL, redo INTEGER, done INTEGER DEFAULT 0,
+ total INTEGER DEFAULT 0, due REAL DEFAULT 0, lease TEXT, attempts INTEGER DEFAULT 0,
+ message_id INTEGER, error TEXT, seconds REAL,
+ PRIMARY KEY(task_id, version),
+ FOREIGN KEY(task_id, script_version) REFERENCES script_versions(task_id, version)
+);
+CREATE INDEX IF NOT EXISTS voice_due ON voice_jobs(state,due);
+CREATE TABLE IF NOT EXISTS visual_jobs (
+ task_id TEXT PRIMARY KEY,version INTEGER NOT NULL,state TEXT NOT NULL,
+ due REAL,lease TEXT,revision TEXT,attempts INTEGER DEFAULT 0,error TEXT,message_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS assisted_runs (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(task_id), channel INTEGER NOT NULL,
+ message INTEGER, public_visuals INTEGER NOT NULL DEFAULT 0,
+ stage TEXT NOT NULL DEFAULT 'WAIT', revision TEXT, error TEXT, attempts INTEGER DEFAULT 0,
+ paused INTEGER DEFAULT 0, token TEXT, due REAL DEFAULT 0, generation INTEGER DEFAULT 0,
+ displayed TEXT, next_edit REAL DEFAULT 0, effects INTEGER DEFAULT 1, highlight INTEGER DEFAULT 1
+);

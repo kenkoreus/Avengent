@@ -1,10 +1,12 @@
-﻿"""Local desktop authorization. Never send credentials through Discord."""
+"""Local desktop authorization. Never send credentials through Discord."""
+
 import logging
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from dotenv import dotenv_values
+
 from core.config import ENV_FILE, ROOT
 
 HOME = Path.home() / ".avengent"
@@ -19,17 +21,21 @@ def configured_path(name, fallback):
 SCOPES = ["https://www.googleapis.com/auth/youtube.force-ssl"]
 CLIENT = configured_path("YOUTUBE_CLIENT_SECRET", "client_secret.json")
 TOKEN = configured_path("YOUTUBE_TOKEN_PATH", "youtube-token.json")
-READ_SCOPES = ["https://www.googleapis.com/auth/yt-analytics.readonly",
-               "https://www.googleapis.com/auth/youtube.readonly"]
+READ_SCOPES = [
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+    "https://www.googleapis.com/auth/youtube.readonly",
+]
 READ_TOKEN = configured_path("YOUTUBE_ANALYTICS_TOKEN_PATH", "analytics-token.json")
 
 
 def main():
     import argparse
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--analytics", action="store_true")
     analytics = parser.parse_args().analytics
     from google_auth_oauthlib.flow import InstalledAppFlow
+
     logging.disable(logging.CRITICAL)
     client = CLIENT
     if len({CLIENT, TOKEN, READ_TOKEN}) != 3:
@@ -39,8 +45,12 @@ def main():
     token, scopes = (READ_TOKEN, READ_SCOPES) if analytics else (TOKEN, SCOPES)
     token.parent.mkdir(parents=True, exist_ok=True)
     flow = InstalledAppFlow.from_client_secrets_file(str(client), scopes)
-    credentials = flow.run_local_server(host="127.0.0.1", port=0, prompt="consent",
-                                        authorization_prompt_message="Open Google sign-in in your browser.")
+    credentials = flow.run_local_server(
+        host="127.0.0.1",
+        port=0,
+        prompt="consent",
+        authorization_prompt_message="Open Google sign-in in your browser.",
+    )
     if not credentials.refresh_token:
         raise SystemExit("No refresh token received.")
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=token.parent, delete=False) as output:

@@ -1,16 +1,16 @@
-
 import asyncio
-from dotenv import load_dotenv
-from core.config import ENV_FILE
-from yarl import URL
+import os
+
 from services.research.http import fetch
 
+
 async def test_wikipedia_fetch():
-    load_dotenv(ENV_FILE)
+    # Setup the environment variable
+    os.environ["WIKI_CONTACT"] = "thinhken97@gmail.com"
 
     # URL to test
-    test_url = 'https://vi.wikipedia.org/wiki/Quang_h%E1%BB%A3p'
-    
+    test_url = "https://vi.wikipedia.org/wiki/Quang_h%E1%BB%A3p"
+
     try:
         print(f"Testing fetch for: {test_url}")
         url, content_type, body = await fetch(test_url)
@@ -19,6 +19,7 @@ async def test_wikipedia_fetch():
         print(f"Body length: {len(body)}")
     except Exception as e:
         print(f"Failed with error: {e}")
+
 
 if __name__ == "__main__":
     asyncio.run(test_wikipedia_fetch())

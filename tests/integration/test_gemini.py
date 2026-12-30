@@ -1,27 +1,42 @@
+"""Offline regressions for the old direct Gemini smoke test."""
+
+import unittest
+from unittest.mock import AsyncMock
+
+from core.config import Settings
+from core.exceptions import Pause
+from services.llm.gemini import FREE_TEXT_MODEL, Gemini
+from services.research.http import checked
+
+
+class ZeroCost(unittest.IsolatedAsyncioTestCase):
+    async def test_no_paid_options(self):
+        provider = Gemini(Settings(FREE_TEXT_MODEL, "fixture"))
+        provider.preflight = AsyncMock()
+        provider._send = AsyncMock()
+        reserve = AsyncMock()
+        text = dict(contents=[dict(parts=[dict(text="hello")])], generationConfig=dict(maxOutputTokens=10))
+        for change in [
+            dict(tools=[dict(googleSearch={})]),
+            dict(cachedContent="cache"),
+            dict(serviceTier="PRIORITY"),
+            dict(generationConfig=dict(maxOutputTokens=10, responseModalities=["IMAGE"])),
+            dict(contents=[dict(parts=[dict(fileData={})])]),
+        ]:
+            with self.assertRaisesRegex(Pause, "BILLING_BLOCKED"):
+                await provider.generate(text | change, before_send=reserve)
+        provider.settings.model = "gemini-pro"
+        with self.assertRaisesRegex(Pause, "BILLING_BLOCKED"):
+            await provider.generate(text, before_send=reserve)
+        provider.preflight.assert_not_awaited()
+        provider._send.assert_not_awaited()
+        reserve.assert_not_awaited()
+
+    def test_unsigned_research_only(self):
+        for field in ("api_key", "%61ccess_token", "X-Amz-Signature", "subscription-key"):
+            with self.assertRaises(ValueError):
+                checked("https://example.org/path?" + field + "=dummy")
+
+
 if __name__ == "__main__":
-    import os
-    from dotenv import load_dotenv
-    from google import genai
-
-    print("1. Starting Gemini test...", flush=True)
-
-    load_dotenv()
-
-    api_key = os.getenv("GEMINI_API_KEY")
-    model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
-
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is missing from .env")
-
-    print(f"2. Model: {model}", flush=True)
-    print("3. Sending request to Gemini...", flush=True)
-
-    client = genai.Client(api_key=api_key)
-
-    response = client.models.generate_content(
-        model=model,
-        contents="Hãy trả lời đúng một câu: AVENGENT đã kết nối Gemini thành công."
-    )
-
-    print("4. Gemini response:", response.text, flush=True)
-    print("5. Usage:", response.usage_metadata, flush=True)
+    unittest.main()

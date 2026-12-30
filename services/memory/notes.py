@@ -11,18 +11,51 @@ def normalize(text):
     return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", text).casefold()))
 
 
-def preferences(store, job):
-    guild = job["options"].get("memory_guild")
-    if not guild:
-        return {}
+LESSONS = {
+    "hook": "Mở đầu bằng kết quả có căn cứ rồi minh họa bằng một ví dụ ngắn.",
+    "title": "Thử tiêu đề nêu một vấn đề cụ thể của người xem.",
+    "depth": "Giải thích sâu hơn bằng ví dụ thực tế có căn cứ.",
+}
+
+
+def approved_lesson(store, guild, owner, key):
     with store.connection() as db:
-        return dict(
-            db.execute(
-                """SELECT key,note FROM channel_memory WHERE guild=? AND owner=?
-            AND key IN ('PROFILE','STYLE') AND expires>?""",
-                (guild, job["creator_id"], int(time.time())),
+        row = db.execute(
+            """SELECT l.code,l.rule FROM growth_lessons l JOIN channel_memory m
+            ON m.guild=l.guild AND m.owner=l.owner AND m.key=l.task_id
+            WHERE l.guild=? AND l.owner=? AND l.task_id=? AND l.approved=1 AND m.expires>?""",
+            (guild, owner, key, int(time.time())),
+        ).fetchone()
+    if row and row["rule"] in LESSONS:
+        return row["code"], LESSONS[row["rule"]]
+
+
+def lesson_option(store, guild, owner, key):
+    key = key.strip().upper()
+    lesson = approved_lesson(store, guild, owner, key)
+    if not lesson:
+        raise InvalidAction("Chưa có bài học so sánh còn hiệu lực. Dùng /analytics suggest và approve trước.")
+    return dict(guild=guild, key=key, code=lesson[0])
+
+
+def preferences(store, job):
+    options = job["options"]
+    result = {}
+    guild = options.get("memory_guild")
+    if guild:
+        with store.connection() as db:
+            result.update(
+                db.execute(
+                    """SELECT key,note FROM channel_memory WHERE guild=? AND owner=?
+                AND key IN ('PROFILE','STYLE') AND expires>?""",
+                    (guild, job["creator_id"], int(time.time())),
+                )
             )
-        )
+    if ref := options.get("lesson"):
+        lesson = approved_lesson(store, ref["guild"], job["creator_id"], ref["key"])
+        if lesson and lesson[0] == ref["code"]:
+            result["LESSON"] = lesson[1]
+    return result
 
 
 def purge(store):
@@ -73,7 +106,8 @@ def manage(store, guild, owner, action, key="", note="", days=30, *, proposal=No
             if proposal is not None:
                 draft = db.execute(
                     "SELECT note FROM growth_proposals WHERE guild=? AND owner=? AND task_id=? "
-                    "AND code=? AND expires>?", (*scope, proposal, now)
+                    "AND code=? AND expires>?",
+                    (*scope, proposal, now),
                 ).fetchone()
                 if not draft:
                     raise InvalidAction("Đề xuất đã cũ. Dùng suggest để xem lại.")
@@ -82,6 +116,11 @@ def manage(store, guild, owner, action, key="", note="", days=30, *, proposal=No
                     note = row["note"] + "\n" + note
                 if len(note) > 800:
                     raise InvalidAction("Không đủ chỗ. Rút gọn ghi chú hiện tại bằng /memory trước.")
+                db.execute(
+                    """UPDATE OR REPLACE growth_lessons SET approved=1
+                    WHERE guild=? AND owner=? AND task_id=? AND approved=0 AND code=?""",
+                    (*scope, proposal),
+                )
                 db.execute("DELETE FROM growth_proposals WHERE guild=? AND owner=? AND task_id=?", scope)
                 store.event(db, key, owner, "analytics_approved", proposal)
             if not 1 <= days <= 90 or not 1 <= len(note) <= 800:
@@ -110,6 +149,10 @@ def manage(store, guild, owner, action, key="", note="", days=30, *, proposal=No
                 topic=excluded.topic,version=excluded.version,note=excluded.note,expires=excluded.expires""",
                 (*scope, topic, version, note, now + days * 86400),
             )
+            if proposal is None:
+                db.execute(
+                    "DELETE FROM growth_lessons WHERE guild=? AND owner=? AND task_id=? AND approved=1", scope
+                )
             return f"Đã lưu {key} trong {days} ngày."
         if not row:
             return "Không tìm thấy mục này."

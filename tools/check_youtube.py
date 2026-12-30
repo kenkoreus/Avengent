@@ -1,4 +1,5 @@
-﻿"""Verify both OAuth grants using read-only requests. No video changes."""
+"""Verify both OAuth grants using read-only requests. No video changes."""
+
 import logging
 from datetime import date, timedelta
 
@@ -9,6 +10,7 @@ def check():
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     from googleapiclient.errors import HttpError
+
     channels = set()
     ok = True
     for label, path, scopes in (("YouTube", TOKEN, SCOPES), ("Analytics", READ_TOKEN, READ_SCOPES)):
@@ -27,9 +29,12 @@ def check():
             channels.add(items[0]["id"])
             if path == READ_TOKEN:
                 reports = build("youtubeAnalytics", "v2", credentials=credentials, static_discovery=True)
-                reports.reports().query(ids="channel==MINE", metrics="views",
-                    startDate=str(date.today()-timedelta(days=10)),
-                    endDate=str(date.today()-timedelta(days=3))).execute()
+                reports.reports().query(
+                    ids="channel==MINE",
+                    metrics="views",
+                    startDate=str(date.today() - timedelta(days=10)),
+                    endDate=str(date.today() - timedelta(days=3)),
+                ).execute()
             print(label, "OK")
         except HttpError as exc:
             print(label, "HTTP", exc.resp.status)

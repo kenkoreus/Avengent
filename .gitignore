@@ -1,23 +1,34 @@
-﻿# Python
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.coverage
-htmlcov/
-
-# Environment
+# Local secrets and OAuth state
 .env
 .env.*
 !.env.example
 /credentials/
 client_secret*.json
-youtube-token.json
-analytics-token.json
+credentials.json
+application_default_credentials.json
+service-account*.json
+token.json
+*-token.json
+*.pem
+*.key
 
-# Database
+# Python environments, caches and build products
+.venv/
+.venv-*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+/build/
+/dist/
+
+# SQLite databases, WALs, journals and checkpoints
 *.sqlite3
 *.sqlite3-*
 *.sqlite
@@ -25,8 +36,17 @@ analytics-token.json
 *.db
 *.db-*
 
-# Data/Output
-# data/.gitignore handles generated files and preserves the project skeleton.
+# Runtime data is managed by data/.gitignore.
 /backups/
-/reports/AVG-*.md
+/reports/
+/logs/
 *.log
+*.log.*
+
+# Machine-specific editor and OS files
+/.vscode/*
+!/.vscode/settings.json
+/.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -11,6 +11,7 @@ from core.exceptions import Pause
 from services.llm.gemini import Gemini
 from tests.support import response
 
+TEXT = dict(contents=[dict(parts=[dict(text="hello")])], generationConfig=dict(maxOutputTokens=10))
 LOOKUP = dict(parent="projects/123/locations/global", name="projects/123/locations/global/keys/mock")
 UNLINKED = dict(
     projectId="example-project",
@@ -23,7 +24,7 @@ CREDS = dict(type="authorized_user", refresh_token="dummy", client_id="dummy", c
 
 class Guard(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.provider = Gemini(Settings("gemini-mock", "dummy"))
+        self.provider = Gemini(Settings("gemini-3.1-flash-lite", "dummy"))
         self.provider._send = AsyncMock(return_value=("OK", 1, 1))
         self.reserve = AsyncMock()
         self.enterContext(
@@ -42,7 +43,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
     async def blocked(self, reason="BILLING_UNVERIFIED"):
         with self.assertRaisesRegex(Pause, "^" + reason + "$"):
-            await self.provider.generate({}, before_send=self.reserve)
+            await self.provider.generate(TEXT, before_send=self.reserve)
         self.reserve.assert_not_awaited()
         self.provider._send.assert_not_awaited()
 
@@ -53,7 +54,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             response(LOOKUP),
             response(dict(UNLINKED, billingEnabled=True)),
         ]
-        await self.provider.generate({})
+        await self.provider.generate(TEXT)
         self.provider._send.assert_awaited_once()
         self.provider._send.reset_mock()
         await self.blocked("BILLING_BLOCKED")

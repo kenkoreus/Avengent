@@ -1,15 +1,9 @@
+"""Manual local speech sample. Importing this module does not run inference."""
+
+from services.tts.engine import generate_audio
+
 if __name__ == "__main__":
-    from services.tts.engine import generate_audio
-    import os
-
-    text = "Xin chào, đây là giọng đọc AI."
-    output_path = "data/output_test.wav"
-
-    try:
-        generate_audio(text, output_path)
-        if os.path.exists(output_path):
-            print("SUCCESS")
-        else:
-            print("FAILED: File not created")
-    except Exception as e:
-        print(f"FAILED: {e}")
+    path, duration = generate_audio(
+        "Xin chào, đây là giọng đọc tiếng Việt của AVENGENT.", "data/vieneu_demo.wav"
+    )
+    print(f"{path} ({duration:.2f}s)")

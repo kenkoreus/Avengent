@@ -178,7 +178,7 @@ class GraphTests(PipelineFixture):
         await self.step()
         with patch("infrastructure.repositories.time.time", return_value=10):
             job = self.db.take("langgraph")
-            self.db.reserve(job, "gemini-mock", 10, 6, settings=self.settings)
+            self.db.reserve(job, "gemini-3.1-flash-lite", 10, 6, settings=self.settings)
             self.assertIsNone(self.db.take(None))
         self.db = Store(self.db.path, "legacy")
         self.db.setup()

@@ -12,6 +12,44 @@ from core.exceptions import Pause, ValidationError
 from core.state import Diagnostics
 from services.billing.guard import billing_check
 
+FREE_TEXT_MODEL = "gemini-3.1-flash-lite"
+
+
+def enforce_free_text(model, payload, output_limit):
+    """Only the reviewed text endpoint and text/JSON options are eligible for preflight."""
+
+    def text_only(content):
+        return (
+            isinstance(content, dict)
+            and set(content) <= {"role", "parts"}
+            and isinstance(content.get("parts"), list)
+            and bool(content["parts"])
+            and all(
+                isinstance(part, dict) and set(part) == {"text"} and isinstance(part["text"], str)
+                for part in content["parts"]
+            )
+        )
+
+    if (
+        model != FREE_TEXT_MODEL
+        or not isinstance(payload, dict)
+        or set(payload) - {"contents", "systemInstruction", "generationConfig"}
+    ):
+        raise Pause("BILLING_BLOCKED")
+    config = payload.get("generationConfig", {})
+    if (
+        not isinstance(config, dict)
+        or set(config) - {"responseMimeType", "responseJsonSchema", "maxOutputTokens"}
+        or config.get("responseMimeType", "text/plain") not in ("text/plain", "application/json")
+        or type(config.get("maxOutputTokens")) is not int
+        or not 1 <= config["maxOutputTokens"] <= output_limit
+        or not isinstance(payload.get("contents"), list)
+        or not payload["contents"]
+        or not all(text_only(item) for item in payload["contents"])
+        or ("systemInstruction" in payload and not text_only(payload["systemInstruction"]))
+    ):
+        raise Pause("BILLING_BLOCKED")
+
 
 class Gemini:
     def __init__(self, settings):
@@ -38,6 +76,7 @@ class Gemini:
         # Direct callers and the Discord worker pass through the same check.
         diagnostics = diagnostics or Diagnostics()
         diagnostics.stage = "billing_preflight"
+        enforce_free_text(self.settings.model, payload, self.settings.output_limit)
         key = self.settings.key
         await self.preflight()
         if before_send is not None:
@@ -45,11 +84,13 @@ class Gemini:
             await before_send()
         if self.settings.key != key:
             raise Pause("BILLING_UNVERIFIED")
+        enforce_free_text(self.settings.model, payload, self.settings.output_limit)
         diagnostics.stage = "gemini_request"
         return await self._send(payload, diagnostics)
 
     async def _send(self, payload, diagnostics):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.settings.model}:generateContent"
+        enforce_free_text(self.settings.model, payload, self.settings.output_limit)
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{FREE_TEXT_MODEL}:generateContent"
         trace = aiohttp.TraceConfig()
 
         async def connecting(session, context, params):

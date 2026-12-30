@@ -11,6 +11,8 @@ from infrastructure.worker import process, sync_one
 from integrations.discord.approvals import ApprovalView
 from integrations.discord.commands import register
 from integrations.discord.delivery import deliver_one, review_package
+from integrations.discord.voice_approval import VoiceApprovalView
+from integrations.discord.voice_worker import VoiceWorker
 from services.llm.gemini import Gemini
 from services.memory.notes import purge
 from services.research.sources import Crossref, Wikipedia
@@ -31,6 +33,7 @@ class AgentBot(commands.Bot):
         self.settings = settings
         self.processor = None
         self.shutdown = asyncio.Event()
+        self.voice_worker = VoiceWorker(self.store, projects, self) if projects is not None else None
         register(self)
 
     async def setup_hook(self):
@@ -40,8 +43,20 @@ class AgentBot(commands.Bot):
             await asyncio.to_thread(importlib.import_module, "core.graph")
         for task_id, version in rows:
             self.add_view(ApprovalView(task_id, version))
+        for task_id, version in await asyncio.to_thread(self.store.voice_views):
+            self.add_view(VoiceApprovalView(task_id, version))
         await self.tree.sync(guild=self.guild)
         self.worker = asyncio.create_task(self.dispatch_outbox())
+        if self.voice_worker:
+            from integrations.discord.dashboard import restore, watch
+            from workflows.assisted import run_worker
+
+            await restore(self)
+            self.dash_task = asyncio.create_task(watch(self))
+            self.production_task = asyncio.create_task(run_worker(self))
+            self.processor_voice = asyncio.create_task(self.voice_worker.run())
+        else:
+            self.processor_voice = None
         if self.settings:
             self.processor = asyncio.create_task(self.processing_loop())
 
@@ -129,5 +144,11 @@ class AgentBot(commands.Bot):
             if not self.worker.done():
                 self.worker.cancel()
             await asyncio.gather(self.worker, return_exceptions=True)
+        if getattr(self, "processor_voice", None):
+            self.processor_voice.cancel()
+            await asyncio.gather(self.processor_voice, return_exceptions=True)
+        for name in ("dash_task", "production_task"):
+            if task := getattr(self, name, None):
+                await asyncio.gather(task, return_exceptions=True)
         await super().close()
         log("shutdown")

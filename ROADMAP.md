@@ -66,39 +66,120 @@
 - [x] Quyền xem, sửa, xóa bộ nhớ và giới hạn thời gian lưu
 
 ## Sprint 3 · Giọng đọc
-- [ ] Kiểm tra CPU, GPU, RAM và giấy phép giọng tiếng Việt
-- [ ] Chọn TTS cục bộ, tạo từng cảnh, chuẩn hóa và ghép âm thanh
-- [ ] Đo thời lượng thật, đồng bộ timeline và thử nghe trên Discord
-- [x] Duyệt giọng đọc hoặc tạo lại từng phần qua /voice, kiểm thử ngoại tuyến
-
-Đã thử Piper tiếng Việt với hai cảnh, ghép WAV và đo timeline theo số mẫu.
-Còn kiểm tra mức âm lượng giữa các cảnh và nghe thử trên Discord thật.
+- [x] Chọn Xuân Vĩnh (nam miền Bắc) làm giọng mặc định cho cả đoạn đơn và nhiều cảnh
+- [x] Kiểm tra CPU, RAM và giấy phép giọng có sẵn của VieNeu v3 Turbo. Chạy ONNX CPU trên Ryzen 7 5700U. GPU chưa thử.
+- [x] Tạo mẫu WAV cục bộ ngoại tuyến 48 kHz, 3,36 giây trong data/vieneu_demo.wav
+- [x] Chọn TTS cục bộ, tạo từng cảnh, chuẩn hóa và ghép âm thanh
+- [x] Đo thời lượng thật, đồng bộ timeline theo cảnh và gửi bản nghe thử qua Discord giả lập
+- [ ] Nghiệm thu nghe và thao tác trên Discord thật
+- [x] Duyệt giọng đọc hoặc tạo lại từng phần
 
 ## Sprint 4 · Hình minh họa
-- [x] Tìm ảnh Commons theo giấy phép CC0, CC BY 3.0/4.0 và lưu thông tin ghi công để admin kiểm tra
-- [ ] Tạo ảnh cục bộ tùy chọn, chụp màn hình có kiểm soát
-- [x] Lập storyboard theo WAV, lưu ảnh đã chọn theo cảnh và phiên bản bản thu
-- [x] Chọn ảnh tự động, tránh trùng, cắt khung 16:9, pan và zoom theo cảnh
+- [x] Tra cứu kho ảnh cục bộ theo cảnh, kiểm tra và lưu khai báo giấy phép
+- [x] Dựng thẻ hình cục bộ và công cụ chụp vùng có xác nhận
+- [x] Bố cục 1080p, thông số chuyển động, WebP mẫu và bộ nhớ đệm tài sản
+- [ ] Nghiệm thu trên Discord và thử công cụ chụp vùng thật
+
+## Tích hợp main 93bda32 và VieNeu
+
+Các mục đã tích phản ánh kiểm thử cục bộ. Discord và Google được giả lập.
+- [x] Tương thích voice_reviews, voice_jobs, visual_jobs và timeline có hook
+- [x] Hỗ trợ tìm và chọn ảnh Commons theo yêu cầu, giữ hình mặc định cục bộ
 
 ## Sprint 5 · Dựng video
-- [x] FFmpeg, timeline, phụ đề theo cảnh và chuyển cảnh mờ dần
-- [x] Trộn tùy chọn music.wav do quản trị viên cung cấp
-- [x] Render 1080p, kiểm tra bằng FFprobe và tạo bản xem trước cho Discord
-- [x] Duyệt video hoàn chỉnh hoặc ghi nhận yêu cầu sửa theo mã bản dựng
-- [ ] Xác nhận /visual auto và /video trên Discord thật
+- [x] FFmpeg, timeline, phụ đề tự động và chuyển cảnh
+- [x] Trộn âm thanh với nhạc có quyền sử dụng
+- [x] Render 1080p, kiểm tra bằng FFprobe và lệnh xem trước Discord
+- [x] Duyệt video hoàn chỉnh hoặc yêu cầu sửa
+
+## Sprint 5.1 · Nghiệm thu video dài
+
+- [x] Dựng thử từ bản sao AVG-EA6648D6 v1 với ví dụ bổ sung trong tools/acceptance_example.txt.
+- [x] Đo CPU, RAM, thời gian VieNeu, kiểm tra phụ đề và chia bản nghe theo phút.
+- [x] Mô phỏng ngắt sau ba clip, mở lại SQLite thử nghiệm và xử lý tiếp từ checkpoint.
+- [ ] Nghe lại phát âm tên riêng và nhịp đọc. Kiểm tra bố cục phụ đề trên thiết bị di động.
+- [x] Tắt tiến trình sau khi ghi kế hoạch, mở lại SQLite và tiếp tục sau khi lease hết hạn trên dữ liệu thử.
+- [ ] Nghiệm thu Discord thật với kênh thử được cấp quyền.
+
+Chạy lại ngoại tuyến bằng `.\.venv\Scripts\python.exe -m tools.acceptance_video` từ thư mục dự án.
+Công cụ cần dữ liệu phiên bản nêu trên trong avengent.sqlite3 (chỉ đọc), VieNeu đã tải và FFmpeg.
+Dữ liệu thử nằm trong reports/demo-sprint51/runs, tách biệt khỏi task gốc.
+Ví dụ minh họa và phần duyệt giả lập chỉ dùng cho nghiệm thu.
+
+## Sprint 5.2 · Chuyển cảnh
+- [x] Dựng 1080p 30 fps, bỏ nháy đen và zoom chữ, giữ mốc thoại theo từng cảnh.
+- [x] Tách chữ, số và hình trên thẻ AVENGENT. Ảnh dùng chuyển mờ trực tiếp.
+- [x] Rút gọn nội dung thẻ, chừa vùng dưới cho phụ đề, xem khung hình thu nhỏ.
+- [ ] Nghiệm thu trên thiết bị di động thật.
+
+### 5.2A · Visual Director
+- [x] Dùng hướng dẫn hình ảnh trong cùng lượt viết Gemini và bộ lập kế hoạch cục bộ cho script cũ.
+- [x] LangGraph, checkpoint theo timeline, định thời từng shot theo bản thu, sáu bố cục.
+- [x] Thử nội dung tiếng Việt về khoa học, ẩm thực, lịch sử, giao thông, âm nhạc và thực vật.
+
+### 5.2B · Motion Graphics
+- [x] Chuyển lớp chữ và biểu tượng riêng, pan/zoom nhẹ, tiến trình, sơ đồ và so sánh.
+- [x] WebP minh họa, 1080p 30 fps và phụ đề theo giọng đọc.
+
+- [x] Chuyển động liên tục theo đồng hồ audio, typography theo dòng, camera ảnh và chuyển lớp. Đối chiếu demo 6 chủ đề cùng bản thu.
+- [x] Đo hiệu năng dựng 5 phút với kinetic-1, xem kết quả 5.4G.
+
+### 5.2C · Tư liệu
+- [x] Lệnh admin tìm ảnh và WebM có điều kiện giấy phép. Lưu nguồn, tác giả, thời điểm, chống trùng.
+- [x] Thử tải ảnh và WebM thật từ Commons. Kiểm thử chèn WebM bằng clip tự tạo.
+
+### 5.2D và 5.3 · Kiểm tra và tự cải thiện
+- [x] Kiểm tra thời lượng, âm lượng, cảnh dài, lặp ảnh, tốc độ đọc và tính toàn vẹn SRT.
+- [x] Tự chia lại phụ đề tối đa một lần nếu có lỗi trình bày. Chọn điểm tốt hơn và gửi quality.json.
+- [x] Dừng ở bước chờ duyệt. Điểm kỹ thuật không xác minh nội dung, quyền sử dụng hay thẩm mỹ.
+
+
+## Sprint 5.4 · Chọn tư liệu và dựng video
+- [x] 5.4A · Tìm ảnh và WebM theo từng shot, xếp hạng bằng tiêu đề và mô tả, giữ lựa chọn thủ công và hình dự phòng.
+- [x] 5.4B · Thêm hướng dẫn chọn photo/video/graphic vào lượt viết hiện có. Xử lý offline qua Visual Director và lệnh direct của admin.
+- [ ] Kiểm tra chỉ dẫn từ Gemini thật trên nhiều ngôn ngữ, đánh giá độ liên quan bằng người duyệt.
+- [x] 5.4C · Camera hai lớp cho ảnh, nền mờ, chuyển động có tăng giảm tốc.
+- [x] 5.4D · Nhấn cụm từ bằng ASS theo năng lượng giọng đọc, có tùy chọn tắt.
+- [x] 5.4D · Tùy chọn căn từng từ bằng Whisper Base trên CPU và tự chuyển về cụm theo từng câu.
+- [x] 5.4D · Chuyển màu phụ đề, gộp cặp từ đọc nhanh. Thử trên audio demo 5 phút với 104 đoạn SRT, 73 đoạn đạt ngưỡng Whisper (42 có gộp từ), 31 dùng nhấn cụm ước tính.
+- [ ] 5.4D · Nghe và kiểm tra trực quan độ khớp trên demo và video dài, đặc biệt ở số và tên riêng.
+- [x] 5.4E · Hiệu ứng âm thanh và kiểm soát âm lượng.
+- [x] 5.4F · Kiểm tra chất lượng chuyển động và mức lặp hình.
+- [x] 5.4G · Benchmark Kinetic với bản dựng 5 phút.
+
+Bản thử cục bộ `reports/kinetic-benchmark/d25821ecaeb7` dùng dữ liệu demo 5.1, không gọi dịch vụ bên ngoài. Dựng và kiểm tra trong 386,86 giây trên máy phát triển khi có tiến trình khác cùng chạy. Video 1080p 30 fps có 71 shot, 9.000 khung hình, 47 hiệu ứng âm thanh và 106 đoạn phụ đề nhấn cụm. Chênh lệch thời lượng hình và tiếng 0 ms. Chuỗi gần tĩnh dài nhất 400 ms. Điểm 96/100, trạng thái REVIEW. Xem `review-fast.mp4` để kiểm tra các đoạn 8, 9, 63 và 89 vượt 22 ký tự/giây. Xem lại tiêu đề tự trích có thể bị cụt nghĩa. Mẫu 6 chủ đề có Whisper nằm tại `reports/demo-motion/9a0ad708d6b6`. Còn nghiệm thu bằng tai, điện thoại và Discord thật.
+
+- [x] Bỏ chữ trên lớp minh họa mặc định, giữ phụ đề. Ưu tiên WebM cho cảnh hành động, tìm ảnh nếu không có clip khớp.
 
 ## Sprint 6 · YouTube
-- [x] OAuth desktop, thumbnail, tiêu đề, thẻ, mô tả và chương video
+- [x] OAuth tối thiểu quyền, thumbnail, SEO, mô tả và chương video
 - [x] Xác nhận trước khi tải lên riêng tư
-- [x] Xác nhận riêng để công khai ngay hoặc đặt lịch tự động công khai
-- [x] Chống tải trùng theo task, lưu ID và nhật ký xuất bản
-- [ ] Kiểm tra tài khoản, quyền kênh và thử nghiệm YouTube thật với admin
+- [x] Lên lịch và yêu cầu xác nhận riêng trước khi công khai
+- [x] Chống tải trùng, lưu ID và nhật ký xuất bản
+- [x] Đối chiếu ID, quyền riêng tư và thời điểm lên lịch. Thử khôi phục qua `/youtube action:verify` bằng API giả lập, không gửi lại lệnh ghi.
 
 ## Sprint 7 · Phân tích và cải thiện
-- [x] Lượt xem, phút xem, phần trăm video được xem trung bình và CTR nhập từ Studio
-- [x] So sánh cùng kỳ và đề xuất chủ đề theo quy tắc
-- [x] Ghi chú theo task sau khi admin duyệt, thời hạn 90 ngày
-- [ ] Đối chiếu số liệu YouTube Analytics và thử /analytics trên Discord thật
+- [x] Lượt xem, CTR, thời gian xem và tỷ lệ giữ chân
+- [x] So sánh hiệu suất và đề xuất chủ đề
+- [x] Cập nhật bộ nhớ dài hạn sau khi quản trị viên duyệt
+- [x] Chọn gợi ý đã duyệt theo task bằng `learn_from`, kiểm tra hạn dùng khi viết và tách khỏi dữ liệu bằng chứng.
+
+## Sprint 8 · Nghiệm thu xuyên suốt
+
+- [x] Chạy từ lệnh tạo chủ đề giả lập qua LangGraph, duyệt kịch bản, mở lại SQLite, tổng hợp giọng, duyệt giọng, dựng MP4 và chuẩn bị gói YouTube.
+- [x] Kiểm tra chưa duyệt thì không tạo giọng, không tạo hình hoặc không chuẩn bị metadata tương ứng. Từ chối mã revision sai và đảm bảo không tạo yêu cầu đăng.
+- [x] Demo ngoại tuyến dùng VieNeu và Whisper thật tại `reports/demo-release-5d0efabbd69c/`. Thời lượng 4,16 giây, 2/3 đoạn căn theo giọng, 1 đoạn dùng nhấn cụm, REVIEW vì phụ đề nhanh.
+- [x] Không hiển thị tiêu đề trích từ lời đọc trên lớp minh họa mặc định. Bố cục cũ tùy chọn vẫn có thể cắt cụm từ.
+- [ ] Nghiệm thu với kịch bản đầy đủ, nguồn thật và quyết định duyệt của admin khi có quyền.
+
+- [x] Ghép chỉ dẫn B-roll theo cụm lời thoại, xếp hạng bằng ngữ cảnh cục bộ và lọc kết quả thiếu hành động. Kiểm thử bằng metadata mô phỏng.
+- [x] CLIP ViT-B/32 INT8 chạy CPU để xếp hạng ảnh và khung WebM trong /visual direct. Thử cục bộ 4 ảnh và 3 đoạn cắt từ demo, chưa đánh giá chuyển động phức tạp.
+- [ ] Đánh giá mức phù hợp của clip thực tế với lời thoại sau khi kiểm tra giấy phép.
+
+## Nghiệm thu thực tế
+- [x] Kiểm tra FFprobe và SRT trên video dài 5 phút, dữ liệu thử riêng.
+- [ ] Duyệt thủ công quyền ảnh, lời thoại và phụ đề trong Discord thật
+- [ ] Kiểm tra OAuth, tải riêng tư và Analytics khi được phép, không tự đăng công khai
 
 ## Quy tắc xuyên suốt
 - [ ] Mỗi sprint kiểm thử ngoại tuyến, xác nhận tương thích và cách quay lại phiên bản trước.
@@ -106,3 +187,11 @@ Còn kiểm tra mức âm lượng giữa các cảnh và nghe thử trên Disco
 - [ ] Mỗi tích hợp mới phải có phương án không bắt buộc trả phí. Khóa bí mật không vào log, checkpoint hoặc kho mã.
 
 
+
+## Discord Assisted
+
+- [x] Bảng trạng thái và nút theo phiên bản cho task mới. Giữ luồng thủ công và cổng duyệt script.
+- [x] Sau duyệt, tự kiểm tra WAV, chuẩn bị hình, render, kiểm tra kỹ thuật, thumbnail và SEO. Có lưu bước vào SQLite.
+- [x] Duyệt cục bộ hoặc tải riêng tư theo xác nhận kênh và đối tượng. Kiểm tra HD bằng truy vấn chỉ đọc.
+- [ ] Nghiệm thu luồng mới trên Discord thật và thử YouTube riêng tư sau khi admin cho phép.
+- [ ] Đánh giá sửa theo phản hồi tự do ngoài các thao tác sửa cảnh có cấu trúc.

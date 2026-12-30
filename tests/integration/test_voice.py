@@ -1,21 +1,21 @@
-﻿import json
+import json
 import tempfile
 import unittest
 import wave
 from pathlib import Path
-from unittest.mock import patch, AsyncMock, Mock
-from integrations.discord.client import AgentBot
+from unittest.mock import AsyncMock, Mock, patch
 
-from agents.production.voice import voice
+from agents.production.recording import voice
 from core.exceptions import InvalidAction
 from infrastructure.repositories import Store
+from integrations.discord.client import AgentBot
 from services.tts.engine import get_audio_duration
 
 
 def fake_audio(text, path):
     with wave.open(str(path), "wb") as output:
         output.setparams((1, 2, 8000, 0, "NONE", ""))
-        output.writeframes(b"\x01\x00" * 4000)
+        output.writeframes((b"\x00\x08" * 10 + b"\x00\xf8" * 10) * 200)
 
 
 class VoiceTests(unittest.TestCase):
@@ -26,8 +26,14 @@ class VoiceTests(unittest.TestCase):
         self.store = Store(self.root / "test.sqlite")
         self.store.setup()
         self.key = self.store.create(1, "Demo", "")
-        script = json.dumps({"scenes": [{"narration": "Xin chào các bạn."},
-                                        {"narration": "Hôm nay chúng ta cùng tìm hiểu về cây xanh."}]})
+        script = json.dumps(
+            {
+                "scenes": [
+                    {"narration": "Xin chào các bạn."},
+                    {"narration": "Hôm nay chúng ta cùng tìm hiểu về cây xanh."},
+                ]
+            }
+        )
         self.store.submit(self.key, 1, script, 2)
 
     def call(self, action, **kwargs):
@@ -51,20 +57,20 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual((first / "1.wav").read_bytes(), (second / "1.wav").read_bytes())
         with self.assertRaises(InvalidAction):
             self.call("approve", revision=first.name)
-        with patch("agents.production.voice.generate_audio", side_effect=RuntimeError):
+        with patch("agents.production.recording.generate_audio", side_effect=RuntimeError):
             with self.assertRaises(RuntimeError):
                 self.call("redo", scene=1, revision=second.name)
         self.assertEqual(self.call("preview"), (second, False))
         self.assertTrue(self.call("approve", revision=second.name)[1])
 
-    @patch("agents.production.voice.generate_audio", side_effect=fake_audio)
+    @patch("agents.production.recording.generate_audio", side_effect=fake_audio)
     def test_roundtrip(self, render):
         self.check_roundtrip()
         self.assertEqual(render.call_count, 3)
 
 
 class VoiceCommand(unittest.IsolatedAsyncioTestCase):
-    @patch("agents.production.voice.generate_audio", side_effect=fake_audio)
+    @patch("agents.production.recording.generate_audio", side_effect=fake_audio)
     async def test_private_preview(self, render):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

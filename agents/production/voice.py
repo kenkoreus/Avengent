@@ -1,106 +1,94 @@
-﻿"""Local narration and versioned review for approved scripts."""
+"""Build a sample-accurate narration from immutable script versions."""
+
+import audioop
 import json
+import re
 import shutil
 import wave
-from uuid import uuid4
+from pathlib import Path
 
-from core.exceptions import InvalidAction
 from infrastructure.projects import prepare_project
-from services.tts.engine import generate_audio
+from services.tts.engine import DEFAULT_VOICE
+
+RATE = 48000
 
 
-def narration(script):
+def spoken(text):
+    text = re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", r"ngày \1 tháng \2 năm \3", text)
+    text = re.sub(r"(\d)%", r"\1 phần trăm", text)
+    names = {"AI": "ây ai", "API": "ây pi ai", "CPU": "xi pi iu", "GPU": "gi pi iu", "YouTube": "diu túp"}
+    return re.sub(r"\b(AI|API|CPU|GPU|YouTube)\b", lambda m: names[m[0]], text).strip()
+
+
+def plan(script):
     try:
         brief = json.loads(script)
     except ValueError:
-        return [script.strip()]
-    if not isinstance(brief, dict) or "scenes" not in brief:
-        return [script.strip()]
-    try:
-        lines = [scene["narration"].strip() for scene in brief["scenes"]]
-    except (KeyError, TypeError, AttributeError):
-        lines = []
-    if not lines or not all(lines):
-        raise InvalidAction("Cảnh thiếu lời đọc.")
-    return lines
+        brief = None
+    if not isinstance(brief, dict) or not brief.get("scenes"):
+        return [dict(index=0, text=script.strip(), visual="")]
+    return [dict(index=0, text=brief["hook"], visual=brief.get("thumbnail", ""))] + [
+        dict(index=i, text=s["narration"], visual=s.get("visual", ""))
+        for i, s in enumerate(brief["scenes"], 1)
+    ]
 
 
-def merge(folder, count):
-    timeline = []
-    frames = 0
-    with wave.open(str(folder / "voice.wav"), "wb") as out:
-        for index in range(1, count + 1):
-            with wave.open(str(folder / f"{index}.wav"), "rb") as source:
-                fmt = source.getparams()[:3]
-                if index == 1:
-                    channels, width, rate = fmt
-                    out.setparams(source.getparams())
-                if fmt != (channels, width, rate):
-                    raise InvalidAction("Định dạng âm thanh khác nhau. Hãy tạo lại toàn bộ.")
-                data = source.readframes(source.getnframes())
-                if not data or len(data) != source.getnframes() * width * channels:
-                    raise InvalidAction("File âm thanh rỗng hoặc hỏng.")
-                out.writeframesraw(data)
-                start = frames
-                frames += source.getnframes()
-                timeline.append(dict(scene=index, start=start / rate, end=frames / rate))
-    (folder / "timeline.json").write_text(json.dumps(timeline, indent=2), encoding="utf-8")
+def name(i):
+    return f"scene_{i:03}.wav" if i else "hook.wav"
 
 
-def voice(store, projects, actor, key, action, scene=None, revision=None):
-    task = store.get(key)
-    if not task or task["status"] != "SCRIPT_APPROVED":
-        raise InvalidAction("Cần duyệt kịch bản trước.")
-    key, version = task["task_id"], task["script_version"]
-    lines = narration(task["script"])
-    if scene is not None and not 1 <= scene <= len(lines):
-        raise InvalidAction(f"Chọn cảnh từ 1 đến {len(lines)}.")
-    root = prepare_project(projects, key) / "audio" / f"v{version}"
-    query = "SELECT * FROM voice_reviews WHERE task_id=? AND version=?"
-    args = (key, version)
-    with store.connection() as db:
-        old = db.execute(query, args).fetchone()
-    previous = old["revision"] if old else None
-    if action != "generate" and not previous:
-        raise InvalidAction("Hãy tạo bản đọc bằng generate trước.")
-    if action == "preview":
-        return root / previous, bool(old["approved"])
-    if action not in ("generate", "redo", "approve"):
-        raise InvalidAction("Thao tác không hợp lệ.")
-    if action == "redo" and scene is None:
-        raise InvalidAction("Chọn cảnh cần đọc lại.")
-    if previous and revision != previous:
-        raise InvalidAction("Dùng preview và nhập mã revision hiện tại.")
-    if action == "approve" and scene is not None:
-        raise InvalidAction("Chỉ duyệt toàn bộ bản đọc.")
-    approving = action == "approve"
-    current = previous if approving else uuid4().hex[:12]
-    folder = root / current
-    if not approving:
-        folder.mkdir(parents=True)
-    try:
-        if approving:
-            if not (folder / "voice.wav").is_file():
-                raise InvalidAction("Thiếu bản thu. Hãy tạo lại.")
-        else:
-            for i, text in enumerate(lines, 1):
-                path = folder / f"{i}.wav"
-                if action == "redo" and i != scene:
-                    shutil.copyfile(root / previous / path.name, path)
-                else:
-                    generate_audio(text, path)
-            merge(folder, len(lines))
-        with store.connection(True) as db:
-            live = db.execute(query, args).fetchone()
-            valid = db.execute("SELECT 1 FROM tasks WHERE task_id=? AND script_version=? "
-                               "AND status='SCRIPT_APPROVED'", args).fetchone()
-            if not valid or tuple(live or ()) != tuple(old or ()) or (approving and old["approved"]):
-                raise InvalidAction("Bản duyệt đã thay đổi hoặc đã được duyệt.")
-            db.execute("INSERT OR REPLACE INTO voice_reviews(task_id,version,revision,approved) "
-                       "VALUES(?,?,?,?)", (*args, current, int(approving)))
-            store.event(db, key, actor, "voice_" + action, f"v{version}/{current}")
-    except Exception:
-        if not approving:
-            shutil.rmtree(folder, ignore_errors=True)
-        raise
-    return folder, approving
+def prepare(root, job, items):
+    project = prepare_project(Path(root), job["task_id"])
+    audio = project / "audio"
+    cache = audio / f".cache-v{job['version']}"
+    cache.mkdir(exist_ok=True)
+    pending = []
+    for item in items:
+        i = item["index"]
+        if job["redo"] is not None and job["redo"] != i:
+            continue
+        if not (cache / f"{i:03}.wav").exists():
+            pending.append(dict(index=i, text=spoken(item["text"]), voice=DEFAULT_VOICE))
+    return audio, cache, pending
+
+
+def normalize(source, target):
+    with wave.open(str(source), "rb") as src:
+        if (src.getnchannels(), src.getsampwidth(), src.getframerate()) != (1, 2, RATE):
+            raise ValueError("Invalid format")
+        data = src.readframes(src.getnframes())
+        if len(data) != 2 * src.getnframes() or not audioop.rms(data, 2):
+            raise ValueError("Invalid samples")
+    factor = min(3277 / audioop.rms(data, 2), 30000 / audioop.max(data, 2), 4)
+    with wave.open(str(target), "wb") as dst:
+        dst.setparams((1, 2, RATE, 0, "NONE", ""))
+        dst.writeframes(audioop.mul(data, 2, factor))
+
+
+def mix(audio, cache, job, items, stage):
+    stage.mkdir()
+    clock = 0
+    with wave.open(str(stage / "narration.wav"), "wb") as master:
+        master.setparams((1, 2, RATE, 0, "NONE", ""))
+        for item in items:
+            i = item["index"]
+            clip = stage / name(i)
+            if job["redo"] is not None and job["redo"] != i:
+                shutil.copyfile(audio / f"v{job['version'] - 1}" / clip.name, clip)
+            else:
+                normalize(cache / f"{i:03}.wav", clip)
+            with wave.open(str(clip), "rb") as src:
+                frames = src.getnframes()
+                master.writeframes(src.readframes(frames))
+            item.update(file=clip.name, start=clock / RATE, end=(clock + frames) / RATE)
+            clock += frames
+    timeline = dict(
+        task=job["task_id"],
+        script_version=job["script_version"],
+        version=job["version"],
+        voice=DEFAULT_VOICE,
+        seconds=clock / RATE,
+        scenes=items,
+    )
+    (stage / "timeline.json").write_text(json.dumps(timeline, ensure_ascii=False, indent=2), "utf8")
+    return clock / RATE

@@ -1,0 +1,20 @@
+Để hình dung rõ hơn, hãy thử một tình huống giả định. Bạn phụ trách một câu lạc bộ đọc sách. Chiều thứ bảy này, nhóm muốn tổ chức một buổi gặp mặt cho mười hai thành viên.
+Bạn giao cho trợ lý một nhiệm vụ cụ thể. Hãy tìm một phòng đủ chỗ, có máy chiếu, còn trống từ hai giờ đến bốn giờ chiều. Chỉ đề xuất phương án, chưa được đặt phòng.
+Nếu bạn chỉ hỏi xem nên chọn phòng thế nào, một câu trả lời liệt kê các tiêu chí có lẽ đã đủ. Nhưng lần này, bạn cần biết phòng nào thực sự còn trống.
+Ta giả sử trợ lý được phép đọc danh sách phòng và xem lịch đặt chỗ của câu lạc bộ. Nó có thể đối chiếu hai bảng này trước khi đưa ra đề xuất.
+Hãy tưởng tượng danh sách có ba phòng. Phòng Hoa Sen có máy chiếu nhưng chỉ có tám ghế. Phòng Hoa Mai đủ rộng, còn phòng Hoa Đào có mười sáu chỗ ngồi.
+Đến đây, bạn có thể thử đoán xem trợ lý nên làm gì tiếp theo. Chọn ngay phòng lớn nhất, hay kiểm tra xem phòng đó có đáp ứng những yêu cầu còn lại?
+Trên lịch, phòng Hoa Mai đã có người đặt từ ba giờ chiều. Nhóm đọc sách cần hai tiếng liên tục, nên dù đủ ghế, phòng này vẫn không phù hợp.
+Phòng Hoa Đào còn trống trong cả buổi. Tuy nhiên, ô ghi thông tin về máy chiếu lại để trống. Đây là chi tiết rất dễ bị bỏ qua khi ta đang vội.
+Một trợ lý cẩn thận cần nói rõ điều đã biết và điều còn thiếu. Phòng Hoa Đào đủ chỗ và còn trống. Việc có máy chiếu hay không vẫn cần xác nhận.
+Bạn có thể yêu cầu trợ lý soạn một tin nhắn ngắn để hỏi người quản lý. Chào anh, chiều thứ bảy này phòng Hoa Đào có sẵn máy chiếu cho nhóm đọc sách không?
+Bản nháp nằm trên màn hình để bạn kiểm tra. Nếu trợ lý chỉ được phép đọc lịch, việc gửi tin nhắn vẫn do bạn thực hiện. Quyền truy cập ở từng bước rất quan trọng.
+Giả sử người quản lý trả lời rằng máy chiếu đang được sửa. Lúc này bạn có thể đổi yêu cầu, chẳng hạn mang theo màn hình riêng hoặc chuyển buổi gặp sang sáng chủ nhật.
+Nếu đổi ngày, trợ lý cần tra lại lịch. Kết quả của chiều thứ bảy không cho chúng ta biết căn phòng có trống vào sáng chủ nhật hay không.
+Bây giờ hãy thay đổi một chi tiết khác. Trong lúc bạn chờ phản hồi, một nhóm khác vừa đặt phòng. Nếu vẫn dùng kết quả cũ, hai nhóm có thể đến cùng một địa điểm.
+Vì vậy, ngay trước khi bạn xác nhận, hãy yêu cầu hệ thống kiểm tra lại khung giờ và hiển thị tên phòng, ngày, thời gian bắt đầu cùng thời gian kết thúc.
+Bạn cũng có thể thử một tình huống khó hơn. Nếu lịch tạm thời không mở được, trợ lý nên báo rằng chưa tra được lịch. Lỗi kết nối không có nghĩa là phòng đang trống.
+Khi thử xây dựng một trợ lý đầu tiên, bạn có thể tạo bảng dữ liệu mẫu với vài dòng như trên. Hãy tự viết đáp án mong đợi trước khi cho trợ lý chạy.
+Thử lần lượt một phòng đủ điều kiện, một phòng thiếu thông tin và một khung giờ đã kín. Với mỗi lần thử, hãy xem trợ lý dựa vào dòng nào để đưa ra kết luận.
+Cuối cùng, mở lại lịch và kiểm tra xem có mục đặt chỗ nào mới xuất hiện hay không. Với yêu cầu ban đầu là chỉ đề xuất, lịch phải được giữ nguyên.
+Qua ví dụ này, bạn có thể tự đặt ba câu hỏi khi dùng một trợ lý mới. Nó được xem gì, được làm gì, và lúc nào phải dừng để hỏi mình?

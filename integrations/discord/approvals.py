@@ -73,6 +73,7 @@ class ApprovalView(discord.ui.View):
             action,
             feedback,
             limits,
+            voice=interaction.client.projects is not None,
         )
         for item in self.children:
             item.disabled = True
@@ -83,7 +84,11 @@ class ApprovalView(discord.ui.View):
         self.stop()
         msg = f"✅ {self.task_id}: {status}."
         if action == "approve":
-            msg += " Chưa có video nào được sản xuất/upload."
+            msg += (
+                " Đã xếp hàng tạo giọng Xuân Vĩnh."
+                if interaction.client.projects is not None
+                else " Chưa có video nào được sản xuất/upload."
+            )
         await interaction.followup.send(msg)
 
     async def on_error(self, interaction, error, item):

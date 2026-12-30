@@ -11,9 +11,10 @@ from core.state import DECISIONS, WAITING, now
 from infrastructure.database import Database
 from infrastructure.outbox import ApprovalOutbox
 from infrastructure.quota import daily_used, minute_used, window
+from infrastructure.voice_queue import VoiceQueue
 
 
-class Store(ApprovalOutbox, Database):
+class Store(VoiceQueue, ApprovalOutbox, Database):
     def has_graph_tasks(self):
         with self.connection() as db:
             return (
@@ -38,7 +39,9 @@ class Store(ApprovalOutbox, Database):
             (task_id, actor, action, detail, now()),
         )
 
-    def create(self, actor, topic, instructions, options=None, channel=None):
+    def create(
+        self, actor, topic, instructions, options=None, channel=None, *, assisted=False, public_visuals=False
+    ):
         task_id = "AVG-" + uuid.uuid4().hex[:8].upper()
         with self.connection(True) as db:
             db.execute(
@@ -46,6 +49,11 @@ class Store(ApprovalOutbox, Database):
                           VALUES(?,?,?,?,'NEW',?,?)""",
                 (task_id, actor, topic, instructions, now(), now()),
             )
+            if assisted:
+                db.execute(
+                    "INSERT INTO assisted_runs(task_id,channel,public_visuals,next_edit) VALUES(?,?,?,?)",
+                    (task_id, channel, public_visuals, time.time() + 60),
+                )
             self.event(db, task_id, actor, "create", topic)
             db.execute(
                 "INSERT INTO workflow_threads(task_id,engine) VALUES(?,?)",
@@ -122,7 +130,7 @@ class Store(ApprovalOutbox, Database):
                 ),
             )
 
-    def decide(self, task_id, version, actor, action, feedback=None, limits=None):
+    def decide(self, task_id, version, actor, action, feedback=None, limits=None, *, voice=False):
         target = DECISIONS[action]
         with self.connection(True) as db:
             changed = db.execute(
@@ -141,6 +149,13 @@ class Store(ApprovalOutbox, Database):
                     raise InvalidAction("Đã hết lượt AI của task. Bản hiện tại vẫn chờ duyệt.")
                 if daily_used(db, now()) >= daily:
                     raise InvalidAction("Đã hết lượt AI hôm nay. Bản hiện tại vẫn chờ duyệt.")
+            if action == "approve" and voice:
+                channel = db.execute(
+                    "SELECT channel_id FROM approval_outbox WHERE task_id=? AND version=?", (task_id, version)
+                ).fetchone()
+                if not channel:
+                    raise InvalidAction("Không tìm thấy kênh duyệt.")
+                self.queue_voice(db, task_id, version, channel[0])
             db.execute("DELETE FROM approval_outbox WHERE task_id=? AND version=?", (task_id, version))
             if action == "revise" and feedback:
                 db.execute(

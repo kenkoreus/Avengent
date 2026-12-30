@@ -1,4 +1,4 @@
-﻿# AVENGENT · Cấu trúc theo vai trò agent
+# AVENGENT · Cấu trúc theo vai trò agent
 
 [Hướng dẫn](../README.md) · [Sprint](../ROADMAP.md) · [LangGraph](LANGGRAPH.md)
 
@@ -17,7 +17,7 @@ Từ thư mục gốc, chạy main.py bằng Python 3.12. Hai cách chạy cũ b
 
 Discord tạo task và lưu vào SQLite. Worker nhận lease rồi chạy engine đã lưu cho task. Cả hai engine dùng chung kiểm tra billing, quota và phiên bản. Writer gọi fact_checker trong lúc kiểm tra kết quả. Khớp trích dẫn chưa đủ để kết luận lời thoại chính xác. Quyết định duyệt cần đúng phiên bản.
 
-Các module agents/production, agents/growth, services/media, services/memory, integrations/youtube cùng production_graph và publishing_graph mới là khung. Bot dừng ở bước duyệt kịch bản.
+Sau khi duyệt kịch bản, voice_jobs lưu phiên bản và quyền xử lý. production_graph chạy Voice Agent và ghép WAV theo timeline. Discord gửi bản nghe thử để admin quyết định. Video và xuất bản thuộc các sprint sau.
 
 ## Dữ liệu
 

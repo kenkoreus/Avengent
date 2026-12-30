@@ -29,6 +29,25 @@ def checked(raw):
     if len(raw) > 2048 or re.search(r"[\s\\\x00-\x1f]", raw):
         raise ValueError("URL")
     url = URL(raw).with_fragment(None)
+    # No authenticated, signed or quota-key URLs in public research, including redirects.
+    for field in url.query:
+        name = re.sub("[^a-z0-9]", "", field.lower())
+        if name in {
+            "key",
+            "apikey",
+            "token",
+            "accesstoken",
+            "auth",
+            "authorization",
+            "signature",
+            "sig",
+            "subscriptionkey",
+            "clientsecret",
+            "credential",
+            "xapikey",
+            "xgoogapikey",
+        } or name.startswith(("xamz", "xgoogsignature", "xgoogcredential")):
+            raise ValueError("Authenticated URL")
     host = url.raw_host or ""
     if (
         url.scheme not in ("http", "https")
@@ -75,7 +94,10 @@ class Pinned(aiohttp.abc.AbstractResolver):
 def user_agent(url):
     contact = os.getenv("WIKI_CONTACT", "").strip()
     host = (url.raw_host or "").rstrip(".")
-    if (host in ("wikipedia.org", "commons.wikimedia.org", "upload.wikimedia.org") or host.endswith(".wikipedia.org")) and re.fullmatch(
+    if (
+        host in ("wikipedia.org", "commons.wikimedia.org", "upload.wikimedia.org")
+        or host.endswith(".wikipedia.org")
+    ) and re.fullmatch(
         r"(?:[A-Za-z0-9_.+-]{1,64}@[A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,24}|https://[A-Za-z0-9.-]+/[A-Za-z0-9_./:-]{0,120})",
         contact,
     ):
@@ -87,9 +109,11 @@ class SourceTooLarge(ValueError):
     """The decoded page would exceed the research byte budget."""
 
 
-async def fetch(raw, limit=None, redirects=2, *, commons_image=False):
+async def fetch(raw, limit=None, redirects=2, *, commons_image=False, commons_video=False, nasa_video=False):
     url = checked(raw)
-    timeout = 15 if url.raw_host == "api.crossref.org" else 10
+    if nasa_video:
+        limit = min(limit or 128_000_000, 128_000_000)
+    timeout = 60 if nasa_video else 15 if url.raw_host == "api.crossref.org" else 10
     connector = aiohttp.TCPConnector(resolver=Pinned(), family=socket.AF_INET, force_close=True)
     async with (
         asyncio.timeout(timeout),
@@ -103,7 +127,11 @@ async def fetch(raw, limit=None, redirects=2, *, commons_image=False):
         ) as session,
     ):
         for _ in range(redirects + 1):
-            if commons_image and (url.scheme != "https" or url.raw_host != "upload.wikimedia.org"):
+            if nasa_video and (url.scheme != "https" or url.raw_host != "images-assets.nasa.gov"):
+                raise ValueError("Unexpected NASA host")
+            if (commons_image or commons_video) and (
+                url.scheme != "https" or url.raw_host != "upload.wikimedia.org"
+            ):
                 raise ValueError("Unexpected image host")
             async with session.get(
                 url, allow_redirects=False, headers={"User-Agent": user_agent(url)}
@@ -117,7 +145,13 @@ async def fetch(raw, limit=None, redirects=2, *, commons_image=False):
                 ):
                     logging.warning(json.dumps(dict(event="research_http_failed", http=response.status)))
                     raise ValueError("HTTP")
-                if commons_image:
+                if nasa_video:
+                    if response.content_type != "video/mp4" or (response.content_length or 0) > limit:
+                        raise ValueError("Expected bounded NASA MP4")
+                elif commons_video:
+                    if response.content_type != "video/webm":
+                        raise ValueError("Video type")
+                elif commons_image:
                     if response.content_type not in ("image/jpeg", "image/png"):
                         raise ValueError("Image type")
                 elif response.content_type not in (
@@ -137,5 +171,9 @@ async def fetch(raw, limit=None, redirects=2, *, commons_image=False):
                     if len(body) > cap:
                         logging.warning(json.dumps(dict(event="research_size_limit", limit=cap)))
                         raise SourceTooLarge("Size")
-                return str(url), response.content_type, bytes(body) if commons_image else body.decode("utf-8-sig")
+                return (
+                    str(url),
+                    response.content_type,
+                    bytes(body) if commons_image or commons_video or nasa_video else body.decode("utf-8-sig"),
+                )
     raise ValueError("Redirects")

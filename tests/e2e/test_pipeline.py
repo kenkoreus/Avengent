@@ -257,7 +257,7 @@ class Pipeline(PipelineFixture):
         with patch("aiohttp.ClientSession.post", return_value=response(data)) as post:
             key = await self.draft()
         self.assertEqual(self.db.get(key)["status"], WAITING)
-        self.assertIn("gemini-mock:generateContent", post.call_args.args[0])
+        self.assertIn("gemini-3.1-flash-lite:generateContent", post.call_args.args[0])
         self.assertIn("responseJsonSchema", post.call_args.kwargs["json"]["generationConfig"])
         with self.db.connection() as db:
             self.assertEqual(

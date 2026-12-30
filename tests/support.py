@@ -41,7 +41,7 @@ class PipelineFixture(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.settings = Settings("gemini-mock", "dummy", retries=0, improvement_rounds=0, use_buffer=False)
+        self.settings = Settings("gemini-3.1-flash-lite", "dummy", retries=0, improvement_rounds=0, use_buffer=False)
         self.bot = AgentBot(1, 2, Path(directory.name) / "demo.db", self.settings, engine="legacy")
         self.db = self.bot.store
         self.db.setup()
@@ -70,9 +70,9 @@ class PipelineFixture(unittest.IsolatedAsyncioTestCase):
             edit_original_response=AsyncMock(),
         )
 
-    async def create(self):
+    async def create(self, **options):
         command = self.bot.tree.get_command("create-video", guild=self.bot.guild)
-        await command.callback(self.interaction, "Quang hợp", references=URL, duration=1)
+        await command.callback(self.interaction, "Quang hợp", references=URL, duration=1, **options)
         self.interaction.response.defer.assert_awaited()
         key = self.db.recent()[0]["task_id"]
         self.assertEqual(self.db.get(key)["status"], "NEW")
@@ -81,8 +81,8 @@ class PipelineFixture(unittest.IsolatedAsyncioTestCase):
     async def step(self):
         return await process(self.db, self.settings, self.provider, self.search)
 
-    async def draft(self):
-        key = await self.create()
+    async def draft(self, **options):
+        key = await self.create(**options)
         await self.step()
         self.assertEqual(self.db.get(key)["status"], "SCRIPT_DRAFTING")
         await self.step()

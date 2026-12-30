@@ -83,7 +83,7 @@ class ContentStep:
         self.details["gemini_timeout_seconds"] = self.settings.timeout_seconds
         guidance = (
             await asyncio.to_thread(preferences, self.store, self.job)
-            if self.job["options"].get("memory_guild")
+            if self.job["options"].get("memory_guild") or self.job["options"].get("lesson")
             else {}
         )
         self.payload = request(self.job, self.settings, guidance=guidance)

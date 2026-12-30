@@ -1,7 +1,10 @@
-﻿"""Local 16:9 chapter cards and photo framing."""
+"""Local 16:9 chapter cards and photo framing."""
+
 import os
 from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
 from core.exceptions import InvalidAction
 
 
@@ -20,10 +23,10 @@ def frame(folder, row, title, line, total, target):
     else:
         pic = Image.new("RGB", (2304, 1296), "#0a172c")
         draw = ImageDraw.Draw(pic)
-        accent = ["#55e0d0", "#ffbf72", "#b2aeff"][(n-1) % 3]
+        accent = ["#55e0d0", "#ffbf72", "#b2aeff"][(n - 1) % 3]
         for i in range(19):
             r = 100 + i * 46
-            draw.ellipse((1940-r, 490-r, 1940+r, 490+r), outline="#1c3854", width=3)
+            draw.ellipse((1940 - r, 490 - r, 1940 + r, 490 + r), outline="#1c3854", width=3)
         draw.text((1590, 255), f"{n:02}", font=font(390, True), fill=accent)
         draw.rounded_rectangle((210, 225, 300, 240), 7, fill=accent)
         draw.text((215, 285), title[:55], font=font(42), fill=accent)

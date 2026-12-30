@@ -52,6 +52,33 @@ class ResearchSprint(PipelineFixture):
         self.assertEqual(rows[0]["status"], "FAILED")
         self.assertFalse(rows[0]["excerpt"])
 
+    async def test_explicit_lesson_is_not_evidence(self):
+        from agents.growth.analytics import analytics
+        from services.memory.notes import LESSONS
+
+        keys = []
+        for retention in (40, 70):
+            key = self.db.create(2, "PRIVATE_TOPIC", "")
+            self.db.submit(key, 2, "script", 2)
+            self.db.decide(key, 1, 2, "approve")
+            analytics(self.db, 1, 2, "record", key, views=76543, minutes=90, retention=retention)
+            keys.append(key)
+        key = keys[0]
+        manage(self.db, 1, 2, "save", key, "PRIVATE_TASK_NOTE")
+        manage(self.db, 1, 2, "save", "STYLE", "PRIVATE_STYLE")
+        draft = analytics(self.db, 1, 2, "suggest", key)
+        analytics(self.db, 1, 2, "approve", key, confirm=draft.split("`")[1])
+        cmd = self.bot.tree.get_command("create-video", guild=self.bot.guild)
+        await cmd.callback(self.interaction, "topic", references=URL, learn_from=key)
+        await self.step()
+        await self.step()
+        payload = self.provider._send.await_args.args[0]
+        context = json.loads(payload["contents"][0]["parts"][0]["text"])
+        self.assertEqual(context["editorial_preferences"], {"LESSON": LESSONS["hook"]})
+        self.assertNotIn(LESSONS["hook"], str(context["evidence"]))
+        for private in ("PRIVATE_TOPIC", "PRIVATE_TASK_NOTE", "PRIVATE_STYLE", "76543", key):
+            self.assertNotIn(private, str(payload))
+
     async def test_memory_opt_in(self):
         manage(self.db, 1, 2, "save", "style", "PRIVATE_STYLE")
         manage(self.db, 2, 2, "save", "profile", "OTHER_GUILD")

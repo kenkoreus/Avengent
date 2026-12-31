@@ -3,6 +3,7 @@
 import json
 
 from agents.content.critic import RATE
+from services.editorial import revision_plan
 
 TARGET = 80
 MAX_ROUNDS = 2
@@ -10,6 +11,10 @@ PHASE = "SCRIPT_IMPROVING"
 
 # Every pass is a schema-restricted patch to the best validated draft.
 FIXES = {
+    "style": (
+        "scenes",
+        "Replace formulaic or repeated narration with a concrete step in the same example. Preserve evidence and caveats.",
+    ),
     "duration": ("scenes", "Match target spoken length with useful examples, not filler."),
     "timeline": ("scenes", "Budget the hook separately. Match scene seconds to the target."),
     "pacing": ("scenes", "Rebalance speech across scenes at the supplied reading rate."),
@@ -33,18 +38,15 @@ FIXES = {
 def revision_job(job):
     brief = json.loads(job["script"])
     report = brief["quality"]
-    fields = set()
-    instructions = []
-    for code in report["deductions"]:
-        names, guidance = FIXES[code]
-        fields.update(names.split())
-        if code == "language":
-            fields.update(
-                "scenes" if issue["scene"] else "hook" for issue in report["issues"] if issue["code"] == code
-            )
-        instructions.append(guidance)
+
+    def language_sections(code, issues):
+        if code != "language":
+            return ()
+        return ("scenes" if issue["scene"] else "hook" for issue in issues if issue["code"] == code)
+
+    fields, instructions = revision_plan(report, FIXES, extra_sections=language_sections)
     feedback = dict(
-        sections=sorted(fields),
+        sections=fields,
         feedback=instructions,
         round=job["round"],
         previous_score=report["score"],
@@ -54,4 +56,10 @@ def revision_job(job):
         issues=report["issues"][:32],
         preserve="Keep supported statements, prior caveats and the topic. Never hide warnings for points.",
     )
+    repeats = [pair["scenes"] for pair in report.get("idea_pairs", []) if pair.get("method") != "semantic"]
+    if "scenes" in fields and repeats:
+        feedback["possible_repeats"] = repeats
+        instructions.append(
+            "Check possible_repeats (1-based scene pairs). Advance the example if redundant. Keep purposeful callbacks, differences and warnings."
+        )
     return dict(job, feedback=feedback)

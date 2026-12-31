@@ -54,7 +54,7 @@ class VoiceQueue(VisualQueue):
                 raise InvalidAction("Đã có bản audio. Kiểm tra /status.")
             self.event(db, key, actor, "voice_start", str(row[0]))
 
-    def claim_voice(self, delivery=False):
+    def claim_voice(self, delivery=False, *, assisted_only=False, manual_only=False):
         with self.connection(True) as db:
             stamp = time.time()
             states = ("WAITING_VOICE_APPROVAL",) * 2 if delivery else ("VOICE_QUEUED", "VOICE_RENDERING")
@@ -65,8 +65,12 @@ class VoiceQueue(VisualQueue):
                 WHERE v.state IN (?,?) AND v.due<=? AND v.message_id IS NULL AND w.sync_due IS NULL AND NOT EXISTS
  (SELECT 1 FROM assisted_runs a WHERE a.task_id=v.task_id AND (a.paused=1 OR a.stage='CANCELLED'))
                 AND t.status='SCRIPT_APPROVED' AND t.script_version=v.script_version
+                AND (?=0 OR (v.error IS NULL AND EXISTS
+                  (SELECT 1 FROM assisted_runs a WHERE a.task_id=v.task_id AND a.stage='WAIT')))
+                AND (?=0 OR v.error IS NOT NULL OR NOT EXISTS
+                  (SELECT 1 FROM assisted_runs a WHERE a.task_id=v.task_id AND a.stage='WAIT'))
                 ORDER BY v.due,v.rowid LIMIT 1""",
-                (*states, stamp),
+                (*states, stamp, assisted_only, manual_only),
             ).fetchone()
             if not row:
                 return

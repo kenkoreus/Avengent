@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 
 from agents.content.refiner import MAX_ROUNDS, PHASE, TARGET
+from agents.content.story import draft_summary
 from core.exceptions import InvalidAction
 from core.state import DECISIONS, WAITING, now
 from infrastructure.database import Database
@@ -25,6 +26,34 @@ class Store(VoiceQueue, ApprovalOutbox, Database):
     def get(self, task_id):
         with self.connection() as db:
             return db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id.upper(),)).fetchone()
+
+    def queue_catalog(self, key):
+        with self.connection(True) as db:
+            db.execute(
+                """INSERT INTO catalog_pending(task_id) VALUES(?)
+                ON CONFLICT(task_id) DO UPDATE SET generation=generation+1,due=0,failures=0""",
+                (key.upper(),),
+            )
+
+    def in_scope(self, key):
+        with self.connection() as db:
+            return (
+                db.execute(
+                    """SELECT 1 FROM tasks t LEFT JOIN task_channels c USING(task_id)
+              WHERE t.task_id=? AND coalesce(c.scope,'legacy')=?""",
+                    (key, self.scope),
+                ).fetchone()
+                is not None
+            )
+
+    def scoped_recent(self):
+        with self.connection() as db:
+            return db.execute(
+                """SELECT t.task_id,t.status,t.topic FROM tasks t
+              LEFT JOIN task_channels c USING(task_id) WHERE coalesce(c.scope,'legacy')=?
+              ORDER BY t.created_at DESC,t.rowid DESC LIMIT 10""",
+                (self.scope,),
+            ).fetchall()
 
     def recent(self):
         with self.connection() as db:
@@ -54,6 +83,9 @@ class Store(VoiceQueue, ApprovalOutbox, Database):
                     "INSERT INTO assisted_runs(task_id,channel,public_visuals,next_edit) VALUES(?,?,?,?)",
                     (task_id, channel, public_visuals, time.time() + 60),
                 )
+            if db.execute("SELECT 1 FROM production_channel WHERE scope<>?", (self.scope,)).fetchone():
+                raise ValueError("AVENGENT_CHANNEL")
+            db.execute("INSERT INTO task_channels VALUES(?,?)", (task_id, self.scope))
             self.event(db, task_id, actor, "create", topic)
             db.execute(
                 "INSERT INTO workflow_threads(task_id,engine) VALUES(?,?)",
@@ -269,7 +301,16 @@ class Store(VoiceQueue, ApprovalOutbox, Database):
             if row["status"] != row["phase"]:
                 self.state(db, key, row["phase"])
             sources = [
-                dict(r) for r in db.execute("SELECT * FROM sources WHERE task_id=? ORDER BY rowid", (key,))
+                {
+                    k: v
+                    for k, v in dict(r).items()
+                    if v is not None or k not in ("author", "published", "publisher_name")
+                }
+                for r in db.execute(
+                    """SELECT s.*,d.author,d.published,d.publisher_name FROM sources s
+                LEFT JOIN source_details d USING(task_id,url) WHERE s.task_id=? ORDER BY s.rowid""",
+                    (key,),
+                )
             ]
             job = dict(
                 row,
@@ -290,16 +331,28 @@ class Store(VoiceQueue, ApprovalOutbox, Database):
         ).fetchone():
             raise InvalidAction("Lease expired")
 
+    @staticmethod
+    def save_sources(db, key, rows, refresh=False):
+        sql = "INSERT OR IGNORE INTO sources VALUES(?,?,?,?,?,?)"
+        if refresh:
+            sql = """INSERT INTO sources VALUES(?,?,?,?,?,?)
+                ON CONFLICT(task_id,url) DO UPDATE SET title=excluded.title,fetched=excluded.fetched,
+                excerpt=excluded.excerpt,status=excluded.status WHERE sources.status!='OK'"""
+        for row in rows:
+            url = row["url"]
+            if db.execute(
+                sql, (key, url, row["title"], row["fetched"], row["excerpt"], row["status"])
+            ).rowcount:
+                db.execute(
+                    "INSERT OR REPLACE INTO source_details VALUES(?,?,?,?,?)",
+                    (key, url, row.get("published"), row.get("author"), row.get("publisher_name")),
+                )
+
     def researched(self, job, sources, search):
         with self.connection(True) as db:
             self.owned(db, job)
             key = job["task_id"]
-            db.executemany(
-                """INSERT INTO sources VALUES(?,?,?,?,?,?)
-                ON CONFLICT(task_id,url) DO UPDATE SET title=excluded.title,fetched=excluded.fetched,
-                excerpt=excluded.excerpt,status=excluded.status WHERE sources.status!='OK'""",
-                [(key, s["url"], s["title"], s["fetched"], s["excerpt"], s["status"]) for s in sources],
-            )
+            self.save_sources(db, key, sources, refresh=True)
             if not any(s["status"] == "OK" for s in sources):
                 db.execute("UPDATE jobs SET search=? WHERE task_id=?", (search, key))
                 self.insufficient(db, key)
@@ -323,13 +376,8 @@ class Store(VoiceQueue, ApprovalOutbox, Database):
     def add_sources(self, job, rows, status):
         with self.connection(True) as db:
             self.owned(db, job)
-            db.executemany(
-                "INSERT OR IGNORE INTO sources VALUES(?,?,?,?,?,?)",
-                [
-                    (job["task_id"], s["url"], s["title"], s["fetched"], s["excerpt"], s["status"])
-                    for s in rows
-                ],
-            )
+            self.save_sources(db, job["task_id"], rows)
+
             self.event(db, job["task_id"], job["creator_id"], "additional_research", status)
 
     def notice(self):
@@ -382,15 +430,22 @@ class Store(VoiceQueue, ApprovalOutbox, Database):
             return call_id
 
     @staticmethod
-    def candidates(db, key):
+    def candidates(db, key, *, comparison=None):
         rows = db.execute("SELECT * FROM draft_candidates WHERE task_id=? ORDER BY round", (key,)).fetchall()
+        if comparison is not None and len(rows) > 1:
+            comparison.extend(
+                draft_summary(json.loads(row["body"]), row["round"], row["score"]) for row in rows
+            )
         return max(rows, key=lambda r: r["score"]), [row["score"] for row in rows]
 
     def release_best(self, db, job, reason):
         key = job["task_id"]
-        best, scores = self.candidates(db, key)
+        comparison = []
+        best, scores = self.candidates(db, key, comparison=comparison)
         brief = json.loads(best["body"])
         brief["improvement"] = dict(scores=scores, selected_round=best["round"], reason=reason)
+        if comparison:
+            brief["improvement"]["comparison"] = comparison
         script = json.dumps(brief, ensure_ascii=False, indent=2)
         if not db.execute(
             """UPDATE tasks SET script=?,script_version=1,status=?,updated_at=?

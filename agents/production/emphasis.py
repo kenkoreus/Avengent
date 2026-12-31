@@ -5,8 +5,8 @@ import wave
 from bisect import bisect_left
 from itertools import accumulate
 
-from agents.production.quality import timestamp
-from agents.production.voice import spoken
+from services.media.captions import timestamp
+from services.tts.audio import spoken
 
 HEADER = """[Script Info]
 ScriptType: v4.00+

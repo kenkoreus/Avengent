@@ -7,6 +7,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
+from agents.production.artifacts import record
 from agents.production.voice import mix, plan, prepare
 from services.tts.engine import generate_scenes
 
@@ -44,6 +45,7 @@ async def render_voice_job(store, root, job, renderer=None):
                 ):
                     raise ValueError("Conflicting voice revision")
             else:
+                record(stage, job["task_id"], job["script_version"], job["version"], "voice", job["version"])
                 stage.rename(target)
             store.update_voice(
                 job,

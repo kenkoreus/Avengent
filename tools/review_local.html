@@ -1,27 +1,30 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' file:; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file:; media-src 'self' file:; connect-src 'none'">
 <title>AVENGENT · Duyệt bản dựng</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#0b1016;color:#e7eef4;font:16px/1.55 'Segoe UI',sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#090c12;color:#e7eef4;font:16px/1.55 'Segoe UI',sans-serif}
 header,main{width:min(1480px,95vw);margin:auto}header{padding:22px 0;display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}
-strong{letter-spacing:.14em;color:#78ebc7}small,span,p{color:#9cabbc}main{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(310px,1fr);gap:22px;padding-bottom:34px}
-video{width:100%;aspect-ratio:16/9;background:#000;display:block;border-radius:12px}aside,section{background:#131c25;border:1px solid #263442;border-radius:14px;padding:18px}
+strong{letter-spacing:.14em;color:#72d7ff}small,span,p{color:#9cabbc}main{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(310px,1fr);gap:22px;padding-bottom:34px}
+video{width:100%;aspect-ratio:16/9;background:#000;display:block;border-radius:12px}aside,section{background:#10151e;border:1px solid #232b38;border-radius:14px;padding:18px}
 section{margin-top:16px}h2{font-size:17px;margin:0 0 12px}nav{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:14px 0}
-button,textarea,input{font:inherit;color:inherit;background:#1c2a37;border:1px solid #324452;border-radius:8px;padding:9px 13px}
-button{cursor:pointer;font-weight:600;font-size:14px}button:hover{border-color:#78ebc7}button:disabled{opacity:.45;cursor:default}
-.primary{background:#78ebc7;color:#092b25}textarea,input{display:block;width:100%;background:#0c131b}textarea{resize:vertical}
+select,button,textarea,input{font:inherit;color:inherit;background:#172130;border:1px solid #324452;border-radius:8px;padding:9px 13px}
+button{cursor:pointer;font-weight:600;font-size:14px}button:hover{border-color:#72d7ff}button:disabled{opacity:.45;cursor:default}
+.primary{background:#72d7ff;color:#09182a}textarea,input{display:block;width:100%;background:#0c131b}textarea{resize:vertical}
 #list{overflow:auto;max-height:74vh;margin-top:10px}#list button{width:100%;text-align:left;margin:3px 0;background:transparent;font-weight:400;border-color:transparent}
-#list button[aria-current=true]{background:#14342f;border-color:#2a7766}#list span{display:block;font:13px monospace;color:#78ebc7;margin-bottom:7px}
+#list button[aria-current=true]{background:#122940;border-color:#345e86}#list span{display:block;font:13px monospace;color:#72d7ff;margin-bottom:7px}
 #notes{white-space:pre-wrap;overflow-wrap:anywhere}#notes button{margin:5px 10px}p{font-size:14px;margin:6px 0}
 @media(max-width:850px){main{display:block}aside{margin-top:18px}#list{max-height:48vh}}
+#issues nav{border-top:1px solid #232b38;margin:0;padding:10px 0}#issues select{margin-left:auto;font-size:14px}a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid #72d7ff}
+@media(min-width:851px){aside{position:sticky;top:12px;align-self:start}}
 </style></head><body>
-<header><div><strong>AVENGENT</strong>　 Duyệt bản dựng</div><span id="meta"></span></header>
+<header><div style="display:flex;align-items:center;gap:12px">__BRAND__<strong>AVENGENT</strong> · Duyệt bản dựng</div>__BACK__<span id="meta"></span></header>
 <main><div>
 <video controls preload="metadata" src="video.mp4" id="movie"></video>
-<nav><button id="back">← Cảnh trước</button><button id="next">Cảnh sau →</button><span id="clock"></span></nav>
-<section id="check" hidden><h2>Kiểm tra bản dựng</h2><p id="result"></p><nav id="issues"></nav></section>
+<nav><button id="back">← Cảnh trước</button><button id="next">Cảnh sau →</button><button id="normal" hidden>Trở về 1×</button><span id="clock"></span></nav>
+<section id="check" hidden><h2>Kiểm tra bản dựng</h2><p id="result"></p><p id="coverage"></p><p id="comparison"></p><div id="issues"></div>
+<nav><button id="exportVotes" disabled>Xuất đánh giá (.json)</button><span id="votes"></span></nav></section>
 <section id="plan" hidden><h2>Nhịp dựng</h2><p>Chọn mốc để xem cảnh. Tư liệu thực tế có thể khác đề xuất.</p><nav id="shots"></nav></section>
 <section><h2 id="mark">Ghi chú tại vị trí đang xem</h2>
 <textarea rows="2" id="feedback" aria-label="Ghi chú" placeholder="Ví dụ: Đổi ảnh minh họa, giọng đọc bị ngắt…" maxlength="1500"></textarea>
@@ -37,13 +40,25 @@ const label=(n,t)=>'Cảnh '+(n+1)+' · '+fmt(t);
 let index=-1, stamp=null;
 $('meta').textContent='Bản '+data.revision+'   ·   QA '+data.score+'/100   '+data.warnings.join(' · ');
 $('title').textContent=rows.length+' cảnh · '+fmt(rows[rows.length-1].end);
-function seek(t){video.currentTime=t;sync()}
+let reviewEnd=null;
+function normal(){
+ reviewEnd=null;video.playbackRate=1;$('normal').hidden=true
+}
+$('normal').onclick=normal;
+function seek(t){if(reviewEnd!==null)normal();video.currentTime=t;sync()}
+function slowReview(issue){
+ seek(Math.max(0,issue.at-0.8));
+ reviewEnd=(issue.until??issue.at)+0.8;
+ video.playbackRate=.5;$('normal').hidden=false;
+ video.play().catch(normal)
+}
 const buttons=rows.map((r,i)=>{
  const b=document.createElement('button'), tag=document.createElement('span');
  tag.textContent=label(i,r.start);b.append(tag,document.createTextNode(r.text));b.onclick=()=>seek(r.start);
  $('list').append(b);return b
 });
 function sync(){
+ if(reviewEnd!==null&&video.currentTime>=reviewEnd){video.pause();normal()}
  const t=video.currentTime, n=rows.findIndex(r=>t<r.end);
  const now=n<0?rows.length-1:n;
  $('clock').textContent=label(now,t);
@@ -67,23 +82,84 @@ function sync(){
 }
 $('search').oninput=e=>buttons.forEach((b,j)=>b.hidden=!rows[j].text.toLowerCase().includes(e.target.value.toLowerCase().trim()));
 $('back').onclick=()=>seek(rows[index-1].start);$('next').onclick=()=>seek(rows[index+1].start);
-video.ontimeupdate=sync;sync();
+video.ontimeupdate=sync;video.onended=normal;sync();
+let dirtyVotes=false;
 if(data.critic){
  const audit=data.critic;
  $('check').hidden=false;
- const semantic=audit.semantic_check==='scored'?'CLIP đã so sánh '+audit.frames_checked+' khung với '+(audit.basis==='narration'?'lời thoại.':'gợi ý hình.'):'Chưa so sánh nội dung bằng CLIP.';
- $('result').textContent=(audit.aesthetic_score!=null?(audit.laion!=null?'LAION '+audit.laion+' · ':'')+'Chất lượng hình '+audit.aesthetic_score+'/100 · ':'')+semantic+' '+audit.issues.length+' điểm cần xem lại. Đây là gợi ý kỹ thuật.';
+ const semantic=audit.semantic_check==='scored'?'CLIP đã so sánh '+audit.frames_checked+' khung với '+(audit.basis==='narration'?'lời thoại.':'gợi ý hình.'):'Chưa đối chiếu ảnh hoặc video tư liệu bằng CLIP.';
+ $('result').textContent=(audit.aesthetic_score!=null?(audit.laion!=null?'LAION '+audit.laion+' · ':'')+'Chất lượng hình '+audit.aesthetic_score+'/100 · ':'')+semantic+' '+audit.issues.length+' điểm cần xem lại. Các nhận xét cần người xem kiểm chứng.';
  if(audit.graphics?.total) $('result').textContent+=' Đã đối chiếu hình ảnh của '+audit.graphics.checked+'/'+audit.graphics.total+' cảnh đồ họa.';
+ if(audit.graphics?.semantic_check==='scored') $('result').textContent+=' CLIP so sánh riêng '+audit.graphics.frames_checked+' khung đồ họa với lời thoại, trong đó '+audit.graphics.caption_frames+' khung có phụ đề.';
+ else if(audit.graphics?.total) $('result').textContent+=' Chưa đối chiếu ngữ nghĩa đồ họa.';
  if(audit.graphics?.failed) $('result').textContent+=' Lỗi đọc khung hình đồ họa.';
  if(audit.action_order) $('result').textContent+=' Đã kiểm tra thứ tự thao tác ở '+Object.keys(audit.action_order).length+' cảnh.';
  if(audit.action_check_failed) $('result').textContent+=' Chưa kiểm tra được thứ tự thao tác.';
  if(audit.context_notes?.length) $('result').textContent+=' '+audit.context_notes.length+' lưu ý ngữ cảnh.';
+ const cap=audit.captions;
+ if(cap){
+  $('coverage').textContent=cap.status==='checked'?
+    'Đối chiếu văn bản SRT với lời thoại ở '+cap.checked+'/'+cap.total+' cảnh. '+
+    'CLIP đối chiếu phụ đề tại '+(audit.caption_frames||0)+' khung hình. Chưa kiểm tra âm thanh bằng nhận dạng giọng nói.':
+    'Chưa đối chiếu được phụ đề.';
+  if(audit.media_total) $('coverage').textContent+=' Đã chấm nội dung '+(audit.semantic_check==='scored'?audit.frames_checked/3:0)+'/'+audit.media_total+' cảnh có tư liệu.';
+ }
+ if(audit.motion_review){
+  const m=audit.motion_review;
+  $('coverage').textContent+=' Nhịp chuyển động · '+m.shots+' đoạn, '+m.clusters+' cụm cần xem lại.';
+ }
+ if(data.repair){
+  const r=data.repair;
+  $('comparison').textContent=r.result==='selected'&&r.trial===data.revision?'Bản gốc '+r.original+' có '+r.before+' cảnh báo. Bản thử '+r.trial+' còn '+r.after+'.':'Đang xem bản gốc.';
+  for(const trial of r.attempts||[]){
+   if(trial.trial) $('comparison').textContent+=' Bản '+trial.trial+' · '+trial.issues+' cảnh báo · kỹ thuật '+trial.technical+'/100.';
+  }
+ }
+ const votes=[];
+ const scenes=rows.map((row,i)=>{
+  const line=document.createElement('nav'),jump=document.createElement('button'),select=document.createElement('select');
+  const record={scene:i+1,at:row.start,vote:null};
+  jump.textContent=label(i,row.start);jump.onclick=()=>{video.pause();seek(row.start)};
+  select.setAttribute('aria-label','Đánh giá '+jump.textContent);
+  for(const [key,title] of [['','Chưa xem'],['ok','Hình phù hợp'],['missed','Có lỗi bị bỏ sót'],['flagged','Có lỗi đã báo'],['unsure','Chưa rõ']])select.add(new Option(title,key));
+  select.onchange=()=>{record.vote=select.value||null;dirtyVotes=true;refreshVotes()};
+  line.append(jump,select);$('issues').append(line);return record
+ });
+ const refreshVotes=()=>{
+  const rated=votes.filter(v=>v.vote);
+  const seen=scenes.filter(s=>s.vote).length;
+  $('exportVotes').disabled=!rated.length&&!seen;
+  $('votes').textContent='Đã xem '+seen+'/'+scenes.length+' cảnh · phản hồi '+rated.length+'/'+votes.length+' cảnh báo';
+ };
+ const firstScene=$('issues').firstChild;
  for(const issue of [...audit.issues,...(audit.context_notes||[])]){
   const button=document.createElement('button');
   button.textContent=fmt(issue.at)+' · '+issue.label;
   button.onclick=()=>{video.pause();seek(issue.at)};
-  $('issues').append(button);
+  const line=document.createElement('nav');
+  line.append(button);
+  if(['stutter','motion_pulse','freeze','abrupt','order_uncertain','order_reverse'].includes(issue.code)){
+   const slow=document.createElement('button');
+   slow.textContent='Xem chậm 0,5×'+(issue.events?' · '+issue.events+' nhịp':'');
+   slow.onclick=()=>slowReview(issue);line.append(slow)
+  }
+  if(audit.issues.includes(issue)){
+   const value={code:issue.code,slot:issue.slot,at:issue.at,vote:null};
+   votes.push(value);
+   const select=document.createElement('select');
+   select.setAttribute('aria-label',button.textContent);
+   for(const [key,title] of [['','Chưa đánh giá'],['agree','Đúng'],['disagree','Báo nhầm'],['unsure','Chưa rõ']])select.add(new Option(title,key));
+   select.onchange=()=>{value.vote=select.value||null;dirtyVotes=true;refreshVotes()};
+   line.append(select);
+  }
+  $('issues').insertBefore(line,firstScene);
  }
+ refreshVotes();
+ $('exportVotes').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({revision:data.revision,votes,scenes},null,2)],{type:'application/json'}));
+  a.download='votes-'+data.revision+'.json';a.click();dirtyVotes=false;setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ };
 }
 $('feedback').oninput=e=>{
  if(!e.target.value.trim())stamp=null;
@@ -109,5 +185,5 @@ $('download').onclick=()=>{
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff',body],{type:'text/plain;charset=utf-8'}));
  a.download='review-'+data.revision+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 };
-window.onbeforeunload=e=>{if(notes.length||stamp){e.preventDefault();e.returnValue=true}};
+window.onbeforeunload=e=>{if(notes.length||stamp||dirtyVotes){e.preventDefault();e.returnValue=true}};
 </script></body></html>

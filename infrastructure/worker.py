@@ -3,19 +3,18 @@
 import asyncio
 import json
 import logging
-import time
 from dataclasses import asdict
 
-import aiohttp
-
 from agents.content.critic import enrich
+from agents.content.idea_review import review_ideas
 from agents.content.refiner import PHASE, revision_job
 from agents.content.researcher import collect
-from agents.content.writer import input_estimate, parse, request
+from agents.content.writer import parse, request
 from core.exceptions import Pause, ValidationError
-from core.state import Diagnostics
 from services.llm.base import Provider
+from services.llm.gateway import Gateway
 from services.memory.notes import preferences
+from services.research.semantic import suggest
 from services.research.sources import expand_sources
 
 
@@ -24,12 +23,11 @@ class ContentStep:
 
     def __init__(self, store, job, settings, provider: Provider, search):
         self.store, self.job, self.settings = store, job, settings
-        self.provider, self.search = provider, search
-        self.trace = Diagnostics()
-        self.start = time.monotonic()
+        self.search = search
+        self.gateway = Gateway(provider, settings, lambda *a, **kw: store.reserve(self.job, *a, **kw))
+        self.trace = self.gateway.trace
         self.details = {}
-        self.inputs = self.outputs = 0
-        self.error = self.call = self.result = self.retrieval = None
+        self.error = self.result = self.retrieval = None
         self.retry = False
         self.improving = job["phase"] == PHASE
 
@@ -57,25 +55,6 @@ class ContentStep:
             job["sources"].extend(extra)
             self.details["additional_search"] = outcome
 
-    async def reserve(self):
-        if self.call is not None:
-            raise Pause("UNKNOWN")
-        reservation = await asyncio.to_thread(
-            self.store.reserve,
-            self.job,
-            self.settings.model,
-            self.settings.daily,
-            self.settings.maximum,
-            rpm=self.settings.rpm,
-            tpm=self.settings.tpm,
-            tokens=input_estimate(self.payload),
-            settings=self.settings,
-        )
-        if isinstance(reservation, str):
-            raise Pause(reservation)
-        self.call = reservation
-        self.start = time.monotonic()
-
     async def writer(self):
         if not any(s["status"] == "OK" for s in self.job["sources"]):
             raise Pause("RESEARCH_INSUFFICIENT")
@@ -87,12 +66,7 @@ class ContentStep:
             else {}
         )
         self.payload = request(self.job, self.settings, guidance=guidance)
-        self.text, self.inputs, self.outputs = await self.provider.generate(
-            self.payload, before_send=self.reserve, diagnostics=self.trace
-        )
-        self.trace.stage = "usage_check"
-        if self.inputs > self.settings.input_limit or self.outputs > self.settings.output_limit:
-            raise Pause("TOKEN_LIMIT")
+        self.text = await self.gateway.generate(self.payload)
 
     async def critic(self):
         self.trace.stage = "script_json"
@@ -106,6 +80,10 @@ class ContentStep:
             raise Pause("RESEARCH_INSUFFICIENT")
         self.trace.stage = "quality_review"
         self.result = await asyncio.to_thread(enrich, brief)
+        if self.settings.idea_review:
+            await asyncio.to_thread(review_ideas, self.result["quality"])
+        if self.settings.semantic_review:
+            await asyncio.to_thread(suggest, self.result)
         self.details["quality_score"] = self.result["quality"]["score"]
 
     def failed(self, exc):
@@ -114,18 +92,7 @@ class ContentStep:
             self.details.update(validation_path=exc.path, rule=exc.rule)
         elif isinstance(exc, json.JSONDecodeError):
             self.details.update(validation_path="$", line=exc.lineno, column=exc.colno)
-        if isinstance(exc, Pause):
-            self.error = str(exc)
-            self.retry = self.trace.stage == "gemini_http" and self.trace.http_status in (500, 502, 503, 504)
-        elif isinstance(exc, (aiohttp.ClientConnectorError, ConnectionRefusedError)):
-            self.error, self.retry = "NETWORK", True
-        elif isinstance(exc, (TimeoutError, aiohttp.ClientError, OSError)):
-            self.error = "UNKNOWN" if self.call else "NETWORK"
-            self.retry = self.call is None
-        elif isinstance(exc, (KeyError, IndexError, TypeError, ValueError)):
-            self.error, self.retry = "INVALID_RESPONSE", not self.improving
-        else:
-            self.error = "PROCESSING_ERROR"
+        self.error, self.retry = self.gateway.failure(exc, retry_invalid=not self.improving)
 
     async def run_node(self, name):
         # Do not propagate provider exceptions or request URLs into checkpoint writes.
@@ -157,7 +124,7 @@ class ContentStep:
             if graph and not self.error:
                 self.trace.stage = "workflow"
                 self.details["error_type"] = type(exc).__name__
-                self.error = "UNKNOWN" if self.call else "CHECKPOINT_ERROR"
+                self.error = "UNKNOWN" if self.gateway.call else "CHECKPOINT_ERROR"
             elif not self.error:
                 self.failed(exc)
 
@@ -170,15 +137,15 @@ class ContentStep:
         if not self.error:
             self.trace.stage = "complete"
         retry = self.retry and self.job["attempts"] < self.settings.retries
-        elapsed = int((time.monotonic() - self.start) * 1000)
+        elapsed, inputs, outputs = self.gateway.usage()
         await asyncio.to_thread(
             self.store.complete,
             self.job,
             self.result,
             self.error,
             retry,
-            self.call,
-            (elapsed, self.inputs, self.outputs),
+            self.gateway.call,
+            (elapsed, inputs, outputs),
             self.settings,
         )
         logging.info(
@@ -192,8 +159,8 @@ class ContentStep:
                     retry_scheduled=retry,
                     status=self.error or "OK",
                     latency_ms=elapsed,
-                    input_tokens=self.inputs,
-                    output_tokens=self.outputs,
+                    input_tokens=inputs,
+                    output_tokens=outputs,
                     **asdict(self.trace),
                     **self.details,
                 )

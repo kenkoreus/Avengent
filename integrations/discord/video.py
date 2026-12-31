@@ -1,7 +1,6 @@
 """Private local rendering and explicit review."""
 
 import asyncio
-import hashlib
 import json
 from contextlib import ExitStack
 from typing import Literal
@@ -10,45 +9,10 @@ import discord
 
 from agents.production.editor import render
 from agents.production.preview import preview
-from agents.production.storyboard import save, storyboard
+from agents.production.review import review as review
+from agents.production.storyboard import storyboard
 from core.exceptions import InvalidAction
-from core.state import now
 from integrations.discord.interactions import authorized
-
-
-def review(args, action, revision, feedback):
-    source, board = storyboard(*args)
-    base = source.parents[2] / "renders" / source.parent.name / source.name
-    path = base / "current.json"
-    if not path.exists():
-        raise InvalidAction("Cần dựng video cho bản thu hiện tại.")
-    state = json.loads(path.read_text(encoding="utf-8"))
-    folder = base / state["id"]
-    expected = folder / ("input-board.json" if state.get("critic_revision") else "storyboard.json")
-    if (
-        not (folder / "video.mp4").is_file()
-        or (
-            state.get("critic_revision")
-            and hashlib.sha256((folder / "storyboard.json").read_bytes()).hexdigest()
-            != state["critic_revision"]
-        )
-        or json.loads(expected.read_text(encoding="utf-8")) != board
-    ):
-        raise InvalidAction("Ảnh hoặc bản thu đã thay đổi. Cần dựng lại.")
-    if action != "preview":
-        if revision != folder.name or state["status"] != "pending":
-            raise InvalidAction("Kiểm tra mã bản dựng đang chờ duyệt bằng preview.")
-        if action == "revise" and not (feedback or "").strip():
-            raise InvalidAction("Nhập nội dung cần sửa vào feedback.")
-        state.update(
-            status="approved" if action == "approve" else "revision_requested",
-            feedback=(feedback or "")[:1500],
-            actor=args[2],
-            at=now(),
-        )
-        save(folder / "review.json", state)
-        save(path, state)
-    return folder, state["status"]
 
 
 def register_video(bot):
@@ -62,7 +26,7 @@ def register_video(bot):
     async def video(
         interaction: discord.Interaction,
         task_id: str,
-        action: Literal["render", "preview", "approve", "revise"],
+        action: Literal["render", "preview", "approve", "revise", "restore"],
         revision: str = None,
         feedback: str = None,
         music: bool = False,
@@ -96,6 +60,7 @@ def register_video(bot):
                     textless=textless,
                     burn_captions=burn_captions,
                 )
+                await asyncio.to_thread(bot.store.queue_catalog, task_id)
                 action = "preview"
             folder, status = await asyncio.to_thread(review, args, action, revision, feedback)
             msg = f"{task_id.upper()} · revision `{folder.name}` · {status}"

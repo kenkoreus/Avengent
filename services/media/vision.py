@@ -9,9 +9,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from agents.production.editor import binary
+from core.runtime import interpreter
 from tools.setup_vision import FILES, MODEL, ROOT, valid
 
-PYTHON = ROOT / ".venv-vision/Scripts/python.exe"
+PYTHON = interpreter(ROOT, ".venv-vision")
 FRAME = 224 * 224 * 3
 LOCK = threading.Lock()
 
@@ -205,10 +206,26 @@ def evaluate(prompt, frames):
     return rows, None
 
 
+@lru_cache(maxsize=2)
+def _story_verified(encoder, signature):
+    return all(valid(encoder.MODEL / Path(name).name, name, encoder.FILES) for name in encoder.FILES)
+
+
 def scores(queries, frames):
+    story = isinstance(queries, dict) and queries.get("mode") == "idea_similarity"
+    folder = MODEL
+    if story:
+        if queries.get("encoder") == "nli":
+            from tools import setup_story_nli as encoder
+        else:
+            from tools import setup_story as encoder
+        folder = encoder.MODEL
+        stats = [(folder / Path(name).name).stat() for name in encoder.FILES]
+        if not _story_verified(encoder, tuple((s.st_size, s.st_mtime_ns) for s in stats)):
+            raise ValueError("Invalid story encoder")
     if isinstance(queries, dict) and queries.get("aesthetic") and not aesthetic_available():
         raise ValueError("Missing aesthetic model")
-    if isinstance(queries, dict) and not multilingual():
+    if isinstance(queries, dict) and not story and not multilingual():
         raise ValueError("Missing multilingual encoder")
     env = {
         k: v
@@ -217,12 +234,12 @@ def scores(queries, frames):
     }
     env["TOKENIZERS_PARALLELISM"] = "false"
     proc = subprocess.run(
-        [str(PYTHON), "-I", str(Path(__file__).with_name("clip_worker.py")), str(MODEL)],
+        [str(PYTHON), "-I", str(Path(__file__).with_name("clip_worker.py")), str(folder)],
         env=env,
         input=json.dumps(queries).encode() + b"\n" + b"".join(frames),
         capture_output=True,
         check=True,
-        timeout=40,
+        timeout=30 if story and queries.get("encoder") == "nli" else 10 if story else 40,
     )
     return json.loads(proc.stdout)
 

@@ -4,7 +4,15 @@ import math
 import re
 from datetime import date
 
-from services.research.evidence import conflicts, index_sources, publisher, source_disagreements
+from agents.content.story import idea_pairs, style_checks
+from services.editorial import score_issues
+from services.research.evidence import (
+    conflicts,
+    index_sources,
+    publisher,
+    shared_origins,
+    source_disagreements,
+)
 
 RATE = 165  # whitespace units per minute, approximate, before pauses
 ENGLISH = set(
@@ -74,10 +82,12 @@ def review(brief, year=None):
     available = {s["url"]: s["excerpt"] for s in brief["sources"] if s["status"] == "OK"}
     evidence_index, assessments = index_sources(available)
     verified = {}
-    for fact in brief["facts"]:
+    references = {}
+    for number, fact in enumerate(brief["facts"], 1):
         url, quote = fact["url"], fact["quote"]
         if len(quote.strip()) >= 20 and quote in available.get(url, ""):
             verified.setdefault(url, []).append(quote)
+            references.setdefault((url, quote), number)
 
     def flag(code, message, scene=0):
         issues.append(dict(code=code, scene=scene, message=message))
@@ -137,6 +147,12 @@ def review(brief, year=None):
                     text=sentence,
                     urls=exact or urls,
                     conflicts=differing,
+                    risks=risks,
+                    quote_ids=[
+                        number
+                        for (url, quote), number in references.items()
+                        if url in exact and sentence in quote
+                    ],
                     status="POSSIBLE_CONFLICT"
                     if differing
                     else "QUOTE_MATCH"
@@ -159,7 +175,11 @@ def review(brief, year=None):
         clock += duration
 
     # Language editions do not constitute independent publishers.
+    for number, message in style_checks(brief["scenes"]):
+        flag("style", message, number)
     hosts = {publisher(u) for u in used}
+    # Shared metadata is advisory. A common quotation alone cannot establish ownership.
+    shared_origins(brief["sources"], used, assessments)
     if len(hosts) < 2:
         flag("diversity", "Chưa có hai tên miền được dẫn. Bổ sung nguồn độc lập khi có thể.")
     if brief["needs_verification"]:
@@ -184,17 +204,17 @@ def review(brief, year=None):
         diversity=5,
         open=5,
         visual=10,
+        style=5,
         metadata=5,
         hook=5,
     )
-    deductions = {}
-    for code, weight in weights.items():
-        affected = {i["scene"] for i in issues if i["code"] == code}
-        if affected:
-            if code in ("pacing", "source", "claim", "visual"):
-                weight = math.ceil(weight * len(affected) / len(scenes))
-            deductions[code] = weight
-    score = 100 - sum(deductions.values())
+    score, deductions = score_issues(
+        issues,
+        weights,
+        proportional=("pacing", "source", "claim", "visual"),
+        unit_key="scene",
+        unit_count=len(scenes),
+    )
     quality = dict(
         score=score,
         status="NEEDS_REVIEW" if issues else "READY_FOR_REVIEW",
@@ -210,6 +230,7 @@ def review(brief, year=None):
         issues=issues,
         scenes=scenes,
         claims=claims,
+        idea_pairs=list(idea_pairs(claims)),
     )
     return quality, shots
 

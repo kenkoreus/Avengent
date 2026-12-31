@@ -11,6 +11,36 @@ Dùng PowerShell tại thư mục có `main.py`. Git bỏ qua `.venv/` và `.ven
 
 Giữ đúng tên thư mục bên trên. Bot gọi trực tiếp từng `Scripts\python.exe`. Muốn tái tạo đầy đủ tính năng của máy phát triển, làm cả bốn phần.
 
+<a id="phan-loai"></a>
+## Những tệp nào cần giữ?
+
+| Nhóm | Vị trí | Sau khi pull |
+|---|---|---|
+| Mã nguồn và tài nguyên | main.py, bot.py, các package Python, tệp SQL, HTML, CSS, assets/brand, tools/, tests/ | Git cung cấp. Giữ nguyên cấu trúc thư mục. |
+| Công cụ cài đặt | setup.ps1, doctor.ps1, start.ps1, requirements*.txt, pyproject.toml, .env.example | Git cung cấp. requirements-dev.txt bao gồm môi trường chính. |
+| Cấu hình riêng | .env, credentials/, thông tin đăng nhập Google ADC của tài khoản chạy worker | Giữ bản riêng an toàn. Thiết lập lại ADC trên máy mới nếu bật AI. Không đẩy lên Git. |
+| Dữ liệu đang chạy | Database theo DATABASE_PATH, checkpoint, WAL/SHM, data/projects/, kho artifact đã cấu hình | Sao lưu đồng bộ sau khi dừng bot và worker. Kiểm tra đúng đường dẫn trước khi chạy lại. |
+| Thư viện và model | .venv*, data/bin/, data/models/, cache VieNeu của tài khoản Windows | Tạo lại bằng setup.ps1. Giữ trên máy đang chạy để tránh tải lại. |
+| Báo cáo và bản sao | reports/, backups/, logs/ | Không nằm trong Git. Giữ báo cáo cần đối chiếu và bản sao cần phục hồi. Kiểm tra git worktree list trước khi dọn backups/. |
+
+### Cập nhật nhanh trên máy có sẵn
+
+1. Dừng các tiến trình ghi dữ liệu. Sao lưu và cập nhật nhánh theo phần 1.
+2. Nếu thư viện hoặc model thay đổi, chạy setup.ps1. Đối chiếu tên biến thiếu bằng doctor.ps1 rồi bổ sung vào .env hiện tại. Không sao chép đè tệp này.
+3. Nếu chỉ thiếu MiniLM và đã có .venv-vision, chạy lệnh đầu dưới đây. Hai lệnh còn lại kiểm tra máy mà không kết nối Discord.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m tools.setup_story
+.\doctor.ps1
+.\start.ps1 -CheckOnly
+```
+
+IDEA_REVIEW mặc định bật cho bản nháp mới. SEMANTIC_REVIEW mặc định tắt và điều khiển phần đối chiếu trích dẫn riêng. NLI chỉ dùng để thử nghiệm, có hướng dẫn trong README. Để tạo lại báo cáo mẫu kiểm định, chạy lệnh sau. Mã thoát 1 nghĩa là chưa đạt ngưỡng 95% nếu lệnh đã in kết quả đánh giá.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m tools.story_acceptance --report
+```
+
 ## Công cụ vận hành
 
 Dừng bot và sao lưu theo phần 1 trước khi nâng cấp. Cài Python 3.12 x64 kèm Python Launcher trên máy mới. Mở PowerShell tại thư mục có `main.py`. Các script tự tìm thư mục dự án theo vị trí của chúng. Dùng cùng tài khoản Windows khi cài đặt và chạy bot để dùng chung cache VieNeu.
@@ -33,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1 -Check
 
 `setup.ps1` tạo môi trường còn thiếu, đồng bộ bốn bộ thư viện gồm Ruff và Torch CPU, kiểm tra phụ thuộc và chỉ sao chép `.env.example` nếu chưa có `.env`. Script giữ cấu hình và OAuth hiện có. Nó không lấy dữ liệu máy khác, không đăng nhập OAuth và không khởi động bot.
 
-Nếu thiếu FFmpeg hoặc FFprobe, script tải bản Windows Essentials 9.1 từ Gyan, đối chiếu SHA-256 và đặt chương trình vào `data/bin`. Nếu nguồn tải thay đổi, làm theo phần 3. Script cũng chuẩn bị CLIP, đa ngôn ngữ, LAION, Whisper Base và tạo mẫu VieNeu trong thư mục tạm. Lần đầu cần mạng, dung lượng đĩa và thời gian tải model.
+Nếu thiếu FFmpeg hoặc FFprobe, script tải bản Windows Essentials 9.1 từ Gyan, đối chiếu SHA-256 và đặt chương trình vào `data/bin`. Nếu nguồn tải thay đổi, làm theo phần 3. Script cũng chuẩn bị CLIP, đa ngôn ngữ, LAION, MiniLM cho đối chiếu lặp ý, Whisper Base và tạo mẫu VieNeu trong thư mục tạm. Lần đầu cần mạng, dung lượng đĩa và thời gian tải model.
 
 - `-SkipModels` bỏ qua phần tải và thử model, vẫn cài thư viện.
 - `-SkipFFmpeg` bỏ qua cài đặt và kiểm tra FFmpeg.

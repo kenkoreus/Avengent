@@ -39,7 +39,7 @@ def shot_notes(row):
     return notes
 
 
-def build(folder, *, storyboard=None):
+def build(folder, *, storyboard=None, back=None):
     folder = Path(folder).resolve()
     if not (folder / "video.mp4").is_file():
         raise FileNotFoundError("video.mp4")
@@ -57,7 +57,23 @@ def build(folder, *, storyboard=None):
     critic = folder / "critic.json"
     if critic.is_file():
         data["critic"] = json.loads(critic.read_text("utf8"))
+    repair = folder / "repair.json"
+    if repair.is_file():
+        data["repair"] = json.loads(repair.read_text("utf8"))
     template = Path(__file__).with_name("review_local.html").read_text("utf8")
+    brand = ""
+    link = ""
+    if back is not None:
+        from html import escape
+        from os.path import relpath
+        from urllib.parse import quote
+
+        def relative(path):
+            return escape(quote(Path(relpath(path, folder)).as_posix()), quote=True)
+
+        brand = f'<img alt="" width="44" height="44" style="border-radius:50%" src="{relative(back.parent / "avengent.png")}">'
+        link = f'<a style="color:#83e3ff;border:1px solid #326189;border-radius:9px;padding:8px 15px;text-decoration:none" href="{relative(back)}">← Quay lại danh sách duyệt</a>'
+    template = template.replace("__BACK__", link).replace("__BRAND__", brand)
     body = template.replace("__REVIEW_DATA__", json.dumps(data, allow_nan=False).replace("<", r"\u003c"))
     page = folder / "review.html"
     page.write_text(body, "utf8")

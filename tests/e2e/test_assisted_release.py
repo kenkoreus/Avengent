@@ -7,7 +7,7 @@ from integrations.discord.delivery import deliver_one
 from integrations.discord.voice_worker import voice_tick
 from tests.e2e.test_release import synthetic_voice
 from tests.support import PipelineFixture
-from workflows.assisted import tick
+from workflows.assisted import ProductionContext, current, tick
 from workflows.production_graph import render_voice_job
 from workflows.visual_graph import visual_tick
 
@@ -36,9 +36,18 @@ class AssistedRelease(PipelineFixture):
         send.assert_not_awaited()
         self.db = self.bot.store = Store(self.db.path, "langgraph")
         self.db.setup()
-        await tick(self.bot)
-        await tick(self.bot)
+        context = ProductionContext(self.db, root, self.bot.admin)
+        await tick(context)
+        await tick(context)
         row = get_run(self.db, key)
+        folder, _ = current(context, row)
+        import json
+
+        manifests = [json.loads(p.read_text("utf8")) for p in (root / key).rglob("artifact.json")]
+        self.assertEqual({m["kind"] for m in manifests}, {"voice", "storyboard", "video"})
+        self.assertEqual(len({m["run_id"] for m in manifests}), 1)
+        self.assertTrue(all(m["visibility"] == "private" for m in manifests))
+        self.assertEqual(json.loads((folder / "artifact.json").read_text())["version"], row["revision"])
         self.assertEqual(row["stage"], "REVIEW")
         self.assertIn("upload", [b.custom_id.split(":")[-1] for b in Controls(row).children])
         client.assert_not_called()

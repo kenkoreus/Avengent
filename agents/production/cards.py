@@ -1,16 +1,13 @@
 """Local 16:9 chapter cards and photo framing."""
 
-import os
-from pathlib import Path
-
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from core.exceptions import InvalidAction
+from core.runtime import font_file
 
 
 def font(size, bold=False):
-    path = Path(os.getenv("WINDIR", "C:/Windows")) / "Fonts" / ("arialbd.ttf" if bold else "arial.ttf")
-    return ImageFont.truetype(str(path) if path.exists() else "DejaVuSans.ttf", size)
+    return ImageFont.truetype(font_file(bold=bold, ui=False), size)
 
 
 def frame(folder, row, title, line, total, target):

@@ -1,13 +1,23 @@
-# AVENGENT Discord Command Center
+# AVENGENT · Nền tảng quản lý nhiều agent
 
-**[Hướng dẫn sau khi clone hoặc pull Git trên Windows 11](docs/SETUP_WINDOWS.md)** — tạo lại bốn môi trường Python theo tính năng, tải model, kiểm tra FFmpeg và giữ dữ liệu cũ.
+[Chạy worker riêng và phục hồi hàng đợi](docs/WORKER.md) · [API vận hành nội bộ](docs/OPERATIONS_API.md) · [Đánh giá video Sprint 9](docs/SPRINT_9_REVIEW.md)
+
+**[Bắt đầu sau khi clone hoặc pull Git trên Windows 11](docs/SETUP_WINDOWS.md)**
+
+- Máy mới dùng Python 3.12 x64. Chạy setup.ps1 để tạo môi trường, tải model và tạo .env nếu thiếu.
+- Máy đã chạy dự án cần sao lưu dữ liệu, giữ .env và kiểm tra các tên biến mới trong .env.example.
+- [Danh sách tệp cần giữ, tệp tạo lại được và các bước kiểm tra](docs/SETUP_WINDOWS.md#phan-loai).
 
 [Roadmap](ROADMAP.md) | [LangGraph setup and rollback](docs/LANGGRAPH.md) | [Kiến trúc và hướng dẫn phát triển](docs/ARCHITECTURE.md)
 
 WORKFLOW_ENGINE defaults to langgraph for new AI tasks. Existing tasks retain their original engine. Both modes use the same business database and guarded generation steps.
 
 
-AVENGENT researches topics, drafts scripts and supports local narration, video editing and visual review. Discord admins control approvals. YouTube upload and analytics require separate configuration.
+AVENGENT là dự án chung. **YouTube Channel Agent** là agent đầu tiên, phụ trách nghiên cứu, kịch bản, sản xuất video và phát triển kênh. Discord là giao diện hiện có. Các sub-agent có thể phục vụ nhiều quy trình.
+
+Mục tiêu production là **100% cloud**. Máy cá nhân chỉ dùng để phát triển và kiểm thử. Hướng dẫn Windows dưới đây dùng cho môi trường phát triển. Phiên bản hiện tại vẫn dùng SQLite và chưa triển khai cloud. Xem [ranh giới nền tảng và agent](docs/ARCHITECTURE.md).
+
+[Thử nghiệm Linux và phục hồi dữ liệu](docs/CLOUD_READINESS.md) · Chưa nghiệm thu production trên cloud.
 
 ## Windows 11 setup
 
@@ -634,3 +644,166 @@ Chạy tại thư mục dự án trên Windows với Python 3.12. Cần FFmpeg v
 Hai lệnh dùng dữ liệu mẫu về quang hợp, LangGraph, SQLite tạm và FFmpeg thật. Discord, HTTP, Gemini, kiểm tra billing và quyết định của người duyệt được giả lập. Mẫu rất ngắn, không dùng để đánh giá chất lượng viết kịch bản một phút hoặc độ chính xác của nguồn. Không dùng tài khoản YouTube. Bài thử chặn tạo client xuất bản và kiểm tra không có bản ghi tải lên.
 
 Bản có VieNeu lưu kết quả ở `reports/demo-release-<revision>/`. Đọc `rehearsal.json` để biết phạm vi thử nghiệm và `quality.json` để xem cảnh báo. Việc duyệt trong bài thử chỉ tác động dữ liệu tạm. Xem và nghe lại MP4 trước khi cân nhắc dùng nội dung thực tế.
+
+## Sprint 10 · Đối chiếu nguồn
+
+Ứng dụng tạo thêm bảng source_details khi khởi tạo database. Lần thu thập mới
+đọc metadata HTML nếu có. Không truy cập lại URL cũ hoặc sửa kịch bản đã lưu.
+Ngày đăng là thông tin trang tự khai. Các cảnh báo trùng tác giả, nhà xuất bản
+hoặc đoạn trích giúp người duyệt nhận ra nguồn có thể phụ thuộc lẫn nhau.
+
+Báo cáo Markdown đánh số trích dẫn. Một câu khớp nguyên văn vẫn có thể thiếu
+ngữ cảnh. Với câu diễn giải, kiểm tra URL của cảnh và các cảnh báo số liệu,
+phủ định, xu hướng. Kiểm tra theo quy tắc chỉ hỗ trợ một số cụm từ cùng thứ tự. Báo cáo cũng
+cảnh báo nguồn thiếu metadata, ngày đăng sau ngày lấy và đoạn văn gần trùng.
+Đây là dấu hiệu để kiểm tra lại, chưa xác định được quyền sở hữu hay uy tín.
+
+### Gợi ý trích dẫn cho câu diễn giải
+
+Đặt SEMANTIC_REVIEW=true trong cấu hình worker để dùng bộ mã hóa đa ngôn ngữ
+cục bộ khi đánh giá bản nháp mới. Mặc định tắt để worker không cần môi trường
+vision. Mỗi bản nháp xét tối đa 40 câu có URL nhưng chưa khớp nguyên văn và
+24 trích dẫn đã tìm thấy trong nguồn. Mỗi đoạn đầu vào lấy tối đa 500 ký tự
+và bộ mã hóa cắt ở 128 token. Chỉ gợi ý trích dẫn cùng nguồn của cảnh với
+độ tương đồng từ 0,85. Nếu có nhiều trích dẫn hợp lệ trong cảnh,
+hai điểm cao nhất phải chênh ít nhất 0,03. Các ngưỡng này còn thử nghiệm.
+Nếu mô hình không khả dụng, báo cáo ghi rõ và vẫn dùng kiểm tra theo quy tắc.
+Không tự duyệt hay thay đổi điểm. Hai câu trái nghĩa có thể rất gần nhau
+nên cần kiểm tra cả phủ định, chiều thay đổi, con số và ngữ cảnh.
+
+### Tra cứu thử bằng mô hình đa ngôn ngữ cục bộ
+
+Dành cho quản trị viên có quyền đọc database. Cần môi trường vision và bộ mã hóa
+đa ngôn ngữ đã cài. Thay đường dẫn bằng DATABASE_PATH thực tế và mã task cần tra.
+
+    .\.venv\Scripts\python.exe -m tools.knowledge --db data/avengent.sqlite3 --task AVG-XXXXXXXX --query "Cây hấp thụ ánh sáng như thế nào?"
+
+Lệnh chỉ đọc tối đa 16 nguồn OK gần nhất của một task. Bỏ qua mốc thời gian
+không hợp lệ, ở tương lai hoặc đã đủ 30 ngày tính từ lần lấy nguồn. Trường
+recheck cho biết hạn cần kiểm tra lại. Lệnh không tự tải lại tài liệu.
+Ba kết quả gần nhất có thể vẫn không liên quan. Điểm similarity dùng để xếp
+hạng, không biểu thị xác suất đúng. Không dùng đầu ra làm bằng chứng tự động.
+
+### Kiểm định gợi ý nguồn offline
+
+    .\.venv\Scripts\python.exe -m tools.benchmark_review
+
+Lệnh yêu cầu mô hình vision đa ngôn ngữ cục bộ và chỉ đọc câu mẫu trong mã.
+Mỗi chủ đề có một nguồn tiếng Anh, một câu diễn giải tiếng Việt, một câu trái
+với nguồn và một câu ngoài chủ đề. Mỗi câu được xét với toàn bộ nguồn trong
+cùng bộ. Câu trái với nguồn vẫn cần ghép đúng nguồn để người duyệt so sánh.
+
+| Bộ thử | Đúng nguồn | Sai nguồn | Bỏ qua câu liên quan | Cảnh báo đúng loại | Cảnh báo nhầm trên câu diễn giải | Gợi ý ngoài chủ đề |
+|---|---:|---:|---:|---:|---:|---:|
+| 8 chủ đề ban đầu | 14/16 | 0 | 2 | 7/8 | 0/8 | 0/8 |
+| 4 chủ đề bổ sung sau khi chọn ngưỡng | 8/8 | 0 | 0 | 4/4 | 0/4 | 3/4 |
+
+Đây là kết quả một lần chạy với dữ liệu tổng hợp. Bộ bổ sung có ít nguồn
+cạnh tranh hơn. Chênh lệch điểm giữa hai nguồn không bảo đảm câu có liên quan.
+Khi chỉ có một ứng viên, hệ thống chỉ kiểm tra ngưỡng tuyệt đối. Cần đối chiếu
+thủ công trước khi duyệt, kể cả khi không có cảnh báo.
+
+## Sprint 11 · Cấu trúc kịch bản và nhịp đọc
+
+Trong phần hướng dẫn của /create-video, có thể thêm một chỉ dẫn như
+`[story:compare] So sánh hai phương án cho người chưa có kinh nghiệm.`
+
+| Chỉ dẫn | Mở đầu | Ví dụ xuyên suốt | Kết |
+|---|---|---|---|
+| [story:guide] | Vướng mắc | Các bước cùng một bài thực hành | Cách kiểm tra kết quả |
+| [story:compare] | Lựa chọn | Dùng chung tình huống và tiêu chí | Khi nào chọn từng cách |
+| [story:story] | Bước ngoặt | Diễn biến có nguồn | Hệ quả |
+| [story:explain] | Câu hỏi | Đi từ ví dụ dễ đến phức tạp | Trả lời câu hỏi ban đầu |
+
+Khi bỏ trống, hệ thống chọn theo từ khóa trong chủ đề, mặc định giải thích.
+Cấu trúc trong báo cáo là đề xuất cho mô hình. Việc cân nhắc hai mở đầu diễn
+ra trong cùng yêu cầu viết. Cảnh báo style áp dụng với một số cụm sáo mòn
+và câu từ 10 từ trùng giữa các cảnh, tối đa trừ 5 điểm. Vòng chỉnh sửa dùng
+ngân sách hiện có. Cần kiểm tra thủ công những câu lặp có chủ ý.
+
+Thông báo duyệt giọng thủ công dùng timeline đo từ tệp WAV của đúng phiên bản
+kịch bản. Tối đa ba gợi ý theo độ lệch tuyệt đối, cho mở đầu dài hơn 10 giây
+hoặc cảnh lệch quá cả 2 giây và 15% kế hoạch. Không sửa kịch bản đã duyệt.
+
+### Đọc bảng so sánh kịch bản
+
+Nếu có ít nhất hai vòng viết hợp lệ, báo cáo Markdown đánh dấu ✓ ở vòng
+có tổng điểm cao nhất. Khi bằng điểm, hệ thống giữ bản trước. Các cột văn
+phong, lệch nhịp và nguồn đếm cảnh báo. Số giây âm cho biết dự kiến đọc
+ngắn hơn mục tiêu. Dấu — biểu thị thiếu dữ liệu của bản cũ.
+
+Lớp kiểm tra bằng quy tắc so sánh từ và cụm từ liền nhau giữa các cảnh, có chuẩn hóa
+một số từ gần nghĩa. Xét 160 câu đầu, mỗi câu dài 10 từ trở lên và không quá
+600 ký tự, hiển thị tối đa 8 cặp. Bỏ qua câu hỏi, một số cách mở đầu tổng kết
+và cặp khác tín hiệu số liệu, phủ định hay chiều thay đổi. Đối chiếu số câu
+trong báo cáo trước khi bỏ lời nhắc. Cách này có thể bỏ sót diễn giải dùng
+từ hoàn toàn khác. Không trừ điểm vì gợi ý này. Chỉ gửi gợi ý cho vòng sửa
+đã có quyền sửa cảnh, không mở thêm vòng hoặc gọi mô hình riêng.
+
+### Tìm câu gần nghĩa khi ít trùng từ
+
+IDEA_REVIEW mặc định bật cho bản nháp AI mới, độc lập với SEMANTIC_REVIEW.
+Có thể đặt IDEA_REVIEW=false để bỏ qua. Trên máy mới, tạo môi trường vision
+nếu chưa có, sau đó tải MiniLM và kiểm thử bằng các lệnh sau.
+
+    .\.venv\Scripts\python.exe -m venv .venv-vision
+    .\.venv-vision\Scripts\python.exe -m pip install -r requirements-vision.txt
+    .\.venv\Scripts\python.exe -m tools.setup_story
+    .\.venv\Scripts\python.exe -m tools.benchmark_story
+
+Chỉ lệnh setup_story tải mô hình paraphrase-multilingual-MiniLM-L12-v2
+(khoảng 128 MB, ONNX AVX2 và tokenizer) vào data/models/story-minilm.
+Worker kiểm tra SHA-256, chạy trên CPU và không tải tệp tự động. Khi thiếu
+mô hình hoặc tính toán quá 10 giây, báo cáo giữ kết quả kiểm tra bằng quy tắc.
+
+Lớp này lấy tối đa 48 câu dài 6–50 từ trong 160 câu đầu, ưu tiên phân bố
+qua các cảnh. Hai câu phải ở hai cảnh khác nhau, cùng tín hiệu số và phủ định,
+không có hướng thay đổi trái nhau và là lựa chọn gần nhất của nhau trong
+các cặp đủ điều kiện. Tỷ lệ giao trên hợp của hai tập từ tối đa 35%.
+
+- Ngưỡng cosine thông thường là 0,65.
+- Nếu tỷ lệ trùng từ trên 20% hoặc chỉ một câu có tín hiệu xu hướng,
+  ngưỡng tăng lên 0,78 để tránh nhầm câu cùng chủ đề.
+- Với cặp thông thường đạt từ 0,55 đến dưới 0,65, cần có câu khác để đối
+  chiếu và điểm phải cao hơn mọi lựa chọn cạnh tranh ít nhất 0,10.
+
+Tối đa 8 cặp cho cả hai lớp. Gợi ý ngữ nghĩa chỉ xuất hiện trong báo cáo,
+không tự trừ điểm hoặc chuyển cho AI sửa.
+
+Chạy lại bằng lệnh sau để tạo reports/sprint11/idea-benchmark.md.
+
+    .\.venv\Scripts\python.exe -m tools.benchmark_story --report
+
+Ba nhóm dùng khi chọn ngưỡng đạt 5/8, 2/6 và 4/6, tổng 11/20 so với 8/20
+trước đó. Nhóm mới đạt 3/8. Không có cảnh báo trên 28 cặp đối chứng cùng
+chủ đề trong lần thử này. Bộ mẫu nhỏ và tổng hợp, cần kiểm tra thủ công cả những
+câu không có cảnh báo, nhất là câu đổi cách phủ định hoặc diễn đạt số bằng chữ.
+
+### Nghiệm thu Sprint 11 ở ngưỡng 95%
+
+Chạy sau khi cài môi trường vision và MiniLM. Chỉ cần lệnh đầu để đo worker
+hiện tại. Hai lệnh sau chỉ dành cho thử nghiệm NLI. Lệnh setup_story_nli
+tải mDeBERTa khoảng 355 MB. Worker mặc định không dùng mô hình này.
+
+    .\.venv\Scripts\python.exe -m tools.story_acceptance --report
+    .\.venv\Scripts\python.exe -m tools.setup_story_nli
+    .\.venv\Scripts\python.exe -m tools.story_acceptance --report --nli
+
+Lệnh story_acceptance trả mã 1 nếu không đạt. Đọc báo cáo trong
+reports/sprint11/acceptance.md và acceptance-nli.md. Thêm --development
+để xem lại nhóm dùng điều chỉnh. Mỗi lượt có 4 nhóm, mỗi nhóm gồm 5 bộ ba
+(câu gốc, diễn đạt lại, đối chứng). Mỗi câu được coi là một cảnh riêng.
+Recall là tỷ lệ tìm được trong 20 cặp cần phát hiện. Precision là số cặp
+đúng chia tổng số gợi ý, tính cả các cặp ngoài danh sách. Cả hai phải
+đạt 95% trên ít nhất 20 cặp. Đây là kiểm tra mẫu nhỏ, chưa đại diện cho
+kịch bản thật. Các cặp có khác biệt về phạm vi diễn đạt cần người duyệt
+xác nhận lại nhãn.
+
+| Bộ cuối | Đúng | Sai | Recall | Precision |
+|---|---:|---:|---:|---:|
+| MiniLM hiện tại | 12 | 2 | 60% | 85,7% |
+| Thử xếp hạng lại bằng NLI | 15 | 6 | 75% | 71,4% |
+
+Trên bộ dùng để điều chỉnh, NLI đạt 18/20 với một cảnh báo sai. Trên 28 bộ
+ba cũ, NLI đạt 14/28 với bốn cảnh báo sai. Không dùng các kết quả này để
+thay thế nghiệm thu.

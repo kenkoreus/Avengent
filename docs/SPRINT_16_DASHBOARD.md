@@ -2,15 +2,15 @@
 
 **Trạng thái** — Kế hoạch triển khai trong [ROADMAP.md](../ROADMAP.md#sprint-16--web-dashboard-quản-lý-nhiều-agent).
 
-Một tài khoản có thể theo dõi kết quả của nhiều agent trên cùng website. Avengent là agent đầu tiên. Khi thêm agent tạo báo cáo, người vận hành vẫn dùng chung trang đăng nhập, danh mục, tìm kiếm và lịch sử. Chỉ phần hiển thị kết quả và các thao tác chuyên biệt thay đổi.
+Một tài khoản có thể theo dõi kết quả của nhiều agent trên cùng website. AVENGENT là nền tảng. YouTube Channel Agent là agent đầu tiên. Quyền Admin trên một agent không tự cấp quyền quản trị nền tảng hay các agent khác. Khi thêm agent tạo báo cáo, người vận hành vẫn dùng chung trang đăng nhập, danh mục, tìm kiếm và lịch sử. Chỉ phần hiển thị kết quả và các thao tác chuyên biệt thay đổi.
 
 ## 1. Người dùng nhìn thấy gì?
 
-Sau khi đăng nhập, **Viewer** vào trang Kết quả. Mỗi mục hiển thị tên agent, tiêu đề, loại kết quả, thời gian chia sẻ và bản xem trước. Người xem có thể lọc theo agent, loại kết quả hoặc khoảng ngày. Mở một mục để xem video, ảnh, văn bản hoặc báo cáo được chia sẻ.
+**Viewer** vào trang Hoạt động của agent. Hiển thị công việc đang thực hiện, việc đã hoàn thành và bước dự kiến tiếp theo. Không hiển thị thư viện video, liên kết tải, nội dung nháp hay thao tác duyệt trên trang này. Cần phân biệt dữ liệu mẫu với trạng thái thực tế và thời điểm cập nhật.
 
 **Admin** có thêm trang Vận hành cho các agent mình quản lý. Trang này hiển thị hàng đợi, tác vụ đang chạy, yêu cầu chờ duyệt và lỗi cần xử lý. Khi mở một tác vụ, admin có thể so sánh phiên bản, sửa nội dung và chọn chính xác bản nào người xem được thấy.
 
-Ví dụ, Linh là Admin của Avengent và Viewer của agent Báo cáo. Linh có thể yêu cầu dựng lại cảnh của Avengent. Khi chuyển sang Báo cáo, Linh chỉ xem được các báo cáo đã chia sẻ, kể cả khi gọi trực tiếp API.
+Ví dụ, Linh là Admin của YouTube Channel Agent và Viewer của agent Báo cáo. Linh có thể yêu cầu dựng lại cảnh của YouTube Channel Agent. Khi chuyển sang Báo cáo, Linh xem tổng quan hoạt động. API nội bộ vẫn giới hạn việc tải theo phiên bản được chia sẻ.
 
 ## 2. Quyền theo từng agent
 
@@ -33,15 +33,17 @@ Quyền Admin của một agent không cấp quyền quản trị toàn hệ th�
 | Trang | Nội dung | Quyền |
 |---|---|---|
 | Đăng nhập | Đăng nhập, đăng xuất, quản lý phiên | Mọi người |
-| Tổng quan | Agent được cấp quyền, kết quả mới, bộ lọc | Viewer và Admin |
-| Kết quả | Danh sách, tìm kiếm, xem chi tiết và tệp được chia sẻ | Viewer và Admin |
+| Tổng quan | Agent được cấp quyền, đang làm gì, đã làm gì, sắp làm gì | Viewer và Admin |
+| Kết quả | Danh sách, tìm kiếm, xem chi tiết và tệp được chia sẻ | Admin |
 | Vận hành | Hàng đợi, tiến độ, lỗi, chi phí và thao tác được hỗ trợ | Admin |
 | Duyệt | So sánh phiên bản, ghi phản hồi, duyệt, chia sẻ, thu hồi | Admin |
 | Cấu hình | Tham số được phép chỉnh sửa và lịch sử thay đổi | Admin |
 
-Với Avengent, trang Duyệt có trình phát video, phụ đề và ghi chú theo mốc thời gian. Agent văn bản có trình đọc báo cáo. Các tính năng như YouTube, Voice Studio và timeline chỉ xuất hiện khi agent hỗ trợ.
+Với YouTube Channel Agent, trang Duyệt có trình phát video, phụ đề và ghi chú theo mốc thời gian. Agent văn bản có trình đọc báo cáo. Các tính năng như YouTube, Voice Studio và timeline chỉ xuất hiện khi agent hỗ trợ.
 
 ## 4. Kiến trúc đề xuất
+
+Bản hiện tại có [API nội bộ bằng aiohttp](OPERATIONS_API.md) với token theo agent. Admin đã có thể chia sẻ đúng phiên bản trong danh mục. Dashboard trình duyệt và cơ chế đăng nhập web còn trong kế hoạch.
 
 Giữ FastAPI và React làm lựa chọn ban đầu. FastAPI kiểm tra phiên và quyền trước khi đọc dữ liệu hoặc chuyển lệnh đến bộ kết nối của agent. Worker tiếp tục xử lý tác vụ dài. Trang web đọc tiến độ từ trạng thái đã lưu để người dùng có thể đóng tab và quay lại.
 
@@ -54,9 +56,9 @@ Giữ FastAPI và React làm lựa chọn ban đầu. FastAPI kiểm tra phiên 
 | Nhật ký quản trị | Người thao tác, agent, tác vụ, hành động, thời gian và kết quả |
 
 - Dùng mã agent cùng mã tài nguyên khi tra cứu. Hai agent có thể dùng trùng mã tác vụ gốc.
-- Bộ kết nối Avengent gọi lại nghiệp vụ hiện có của Discord, SQLite và LangGraph. Web không tự ghi trạng thái vào bảng nội bộ của pipeline. Tác vụ cũ giữ nguyên ID và mặc định riêng tư.
+- Bộ kết nối YouTube Channel Agent và Discord gọi chung lớp nghiệp vụ của agent. Web không tự ghi trạng thái vào bảng nội bộ của pipeline. Tác vụ cũ giữ nguyên ID và mặc định riêng tư.
 - Mỗi bộ kết nối khai báo cách lấy kết quả, xem trạng thái và thực thi các thao tác hỗ trợ. API từ chối thao tác không được khai báo, kể cả khi admin tự gửi yêu cầu.
-- Triển khai trên một máy trước. Khi chuyển sang nhiều worker ở Sprint 17, giữ nguyên hợp đồng giữa dashboard và bộ kết nối.
+- Có thể triển khai trên một máy cloud trước. Production phải hoạt động khi máy phát triển đã tắt. Khi chuyển sang nhiều worker ở Sprint 17, giữ nguyên hợp đồng giữa dashboard và bộ kết nối.
 
 ## 5. Đăng nhập, chia sẻ và vận hành
 

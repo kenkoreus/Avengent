@@ -7,8 +7,10 @@ from agents.production.visual import build, plan_job
 from core.logging import log
 
 
-async def visual_tick(store, root, send):
-    job = await asyncio.to_thread(store.claim_visual)
+async def visual_tick(store, root, send, *, delivery_only=False):
+    job = await asyncio.to_thread(
+        store.claim_visual, delivery_only=delivery_only, production_only=send is None
+    )
     if not job:
         return False
 

@@ -3,13 +3,14 @@
 import hashlib
 import json
 import math
-import os
 import re
 import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from agents.production.artifacts import record
+from core.runtime import font_file
 from infrastructure.projects import prepare_project
 
 SIZE = (1920, 1080)
@@ -17,14 +18,7 @@ PALETTE = ("#80edcf", "#ffc981", "#9ebaff", "#ffaeaa")
 
 
 def font(size, bold=False):
-    return ImageFont.truetype(
-        str(
-            Path(os.environ.get("WINDIR", "C:/Windows"))
-            / "Fonts"
-            / ("segoeuib.ttf" if bold else "segoeui.ttf")
-        ),
-        size,
-    )
+    return ImageFont.truetype(font_file(bold=bold, ui=True), size)
 
 
 def source_for(folder, entry):
@@ -234,5 +228,6 @@ def build(root, job, plan=None):
                     image = cut(image, second.frame((p - 0.4) * 1.3), (p - 0.4) * 3, second, 1)
                 frames.append(image.resize((640, 360)))
             frames[0].save(out / "motion.webp", save_all=True, append_images=frames[1:], duration=65, loop=0)
+            record(out, job["task_id"], job["script_version"], version, "storyboard", dest.name)
             out.rename(dest)
     return dest

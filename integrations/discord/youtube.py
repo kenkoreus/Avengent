@@ -6,9 +6,9 @@ import discord
 
 from agents.growth.publisher import publish, status, verify
 from agents.growth.seo import prepare
+from agents.production.review import review
 from core.exceptions import InvalidAction
 from integrations.discord.interactions import authorized
-from integrations.discord.video import review
 
 
 def register_youtube(bot):
@@ -39,6 +39,7 @@ def register_youtube(bot):
             if action == "prepare":
                 task = await asyncio.to_thread(bot.store.get, key)
                 await asyncio.to_thread(prepare, task, folder)
+                await asyncio.to_thread(bot.store.queue_catalog, key)
                 with ExitStack() as stack:
                     files = [discord.File(folder / name) for name in ("thumbnail.jpg", "youtube.json")]
                     for file in files:

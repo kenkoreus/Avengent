@@ -29,6 +29,7 @@ htmlcov/
 /dist/
 
 # SQLite databases, WALs, journals and checkpoints
+*.worker.lock
 *.sqlite3
 *.sqlite3-*
 *.sqlite

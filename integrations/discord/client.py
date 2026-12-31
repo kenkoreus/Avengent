@@ -7,15 +7,13 @@ from discord.ext import commands
 
 from core.logging import log
 from infrastructure.repositories import Store
-from infrastructure.worker import process, sync_one
+from infrastructure.worker import sync_one
 from integrations.discord.approvals import ApprovalView
 from integrations.discord.commands import register
 from integrations.discord.delivery import deliver_one, review_package
 from integrations.discord.voice_approval import VoiceApprovalView
 from integrations.discord.voice_worker import VoiceWorker
-from services.llm.gemini import Gemini
 from services.memory.notes import purge
-from services.research.sources import Crossref, Wikipedia
 
 
 class AgentBot(commands.Bot):
@@ -31,6 +29,7 @@ class AgentBot(commands.Bot):
         self.store = Store(path, engine=engine)
         self.worker = None
         self.settings = settings
+        self.external_worker = False
         self.processor = None
         self.shutdown = asyncio.Event()
         self.voice_worker = VoiceWorker(self.store, projects, self) if projects is not None else None
@@ -38,6 +37,7 @@ class AgentBot(commands.Bot):
 
     async def setup_hook(self):
         rows = await asyncio.to_thread(self.store.setup)
+        await asyncio.to_thread(self.store.bind_production)
         if self.store.engine == "langgraph" or await asyncio.to_thread(self.store.has_graph_tasks):
             # Import before connecting to the gateway, never on the first interaction.
             await asyncio.to_thread(importlib.import_module, "core.graph")
@@ -49,29 +49,35 @@ class AgentBot(commands.Bot):
         self.worker = asyncio.create_task(self.dispatch_outbox())
         if self.voice_worker:
             from integrations.discord.dashboard import restore, watch
-            from workflows.assisted import run_worker
+            from workflows.assisted import ProductionContext, run_worker
 
             await restore(self)
             self.dash_task = asyncio.create_task(watch(self))
-            self.production_task = asyncio.create_task(run_worker(self))
-            self.processor_voice = asyncio.create_task(self.voice_worker.run())
+            if not self.external_worker:
+                context = ProductionContext(
+                    self.store, self.projects, self.admin, self.render_lock, self.visual_active
+                )
+                from workflows.catalog import sync_loop
+
+                self.catalog_task = asyncio.create_task(sync_loop(self.store, self.projects, self.shutdown))
+                self.production_task = asyncio.create_task(run_worker(context, self.shutdown, self.is_ready))
+            self.processor_voice = asyncio.create_task(
+                self.voice_worker.run(delivery_only=self.external_worker)
+            )
         else:
             self.processor_voice = None
         if self.settings:
             self.processor = asyncio.create_task(self.processing_loop())
 
     async def processing_loop(self):
-        provider = Gemini(self.settings)
-        search = tuple(
-            engine
-            for enabled, engine in [(self.settings.search, Wikipedia()), (self.settings.crossref, Crossref())]
-            if enabled
-        )
+        from workflows.registry import content_step
+
+        step = None if self.external_worker else content_step(self.store, self.settings)
         while not self.shutdown.is_set():
             try:
                 if self.is_ready():
                     await self.send_pause_notice()
-                    if await process(self.store, self.settings, provider, search):
+                    if step and await step():
                         continue
             except Exception as exc:
                 log("processing_failed", exc)
@@ -121,7 +127,12 @@ class AgentBot(commands.Bot):
                 if time.monotonic() >= cleanup_at:
                     cleanup_at = time.monotonic() + 3600
                     await asyncio.to_thread(purge, self.store)
-                if self.is_ready() and not self.settings and await sync_one(self.store):
+                if (
+                    self.is_ready()
+                    and not self.external_worker
+                    and not self.settings
+                    and await sync_one(self.store)
+                ):
                     continue
                 if self.is_ready() and await deliver_one(self.store, self.send_approval):
                     continue
@@ -147,7 +158,7 @@ class AgentBot(commands.Bot):
         if getattr(self, "processor_voice", None):
             self.processor_voice.cancel()
             await asyncio.gather(self.processor_voice, return_exceptions=True)
-        for name in ("dash_task", "production_task"):
+        for name in ("dash_task", "production_task", "catalog_task"):
             if task := getattr(self, name, None):
                 await asyncio.gather(task, return_exceptions=True)
         await super().close()

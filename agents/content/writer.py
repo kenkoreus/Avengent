@@ -1,22 +1,14 @@
 """Brief schema, structured prompt and evidence validation."""
 
 import json
-from copy import deepcopy
 
 from agents.content.critic import RATE, vietnamese
 from agents.content.fact_checker import verify_sources
+from agents.content.story import outline
 from core.exceptions import Pause, ValidationError
-
-TEXT = {"type": "string"}
-
-
-def array(item):
-    return {"type": "array", "items": item}
-
-
-def obj(fields):
-    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
-
+from services.editorial import TEXT, array, merge_patch, obj, select_fields
+from services.editorial import validate as validate_fields
+from services.llm.gateway import input_estimate
 
 FIELDS = dict(
     titles=array(TEXT),
@@ -50,7 +42,9 @@ in the text and list them in needs_verification. If evidence is weak state that 
 Include actionable quality checklist. No claims of independent verification or web search.
 For revisions return only selected sections, preserving consistency with the rest.
 Use the supplied pacing plan. The hook is separate and included in the total runtime.
-Start with a concrete question or problem. Follow one worked example through the scenes.
+Follow story_plan within the requested fields. Compare two openings internally and use the clearer
+one with a concrete question or problem. Carry one example through to the ending. Label hypothetical
+examples. Avoid stock introductions and repeating earlier sentences. Keep unselected sections unchanged.
 Write full voiceover for each scene, not a synopsis. Plan 15-30 second scenes.
 For process diagrams, describe one visible relation per [graphic] shot when relevant (orbit, filter membrane, diffusion, convergence, divergence, concentric waves). Specify direction or color if helpful. Do not invent quantities.
 For visual, separate successive shots with |. Give a concise direction for every 3-6 seconds.
@@ -70,14 +64,10 @@ Use distinct independent sources where relevant. Cite only facts that support th
 Avoid unsupported absolutes and unrelated year tags. Keep literal quotes in facts only."""
 
 
-def input_estimate(payload):
-    return len(json.dumps(payload, ensure_ascii=False).encode()) + 512
-
-
 def request(job, settings, *, guidance=None):
     previous = json.loads(job["script"]) if job["feedback"] else {}
     selected = job["feedback"]["sections"] if job["feedback"] else list(FIELDS)
-    fields = deepcopy({k: FIELDS[k] for k in selected})
+    fields = select_fields(FIELDS, selected)
     evidence = [dict(url=s["url"], excerpt=s["excerpt"]) for s in job["sources"] if s["status"] == "OK"]
     urls = list(dict.fromkeys(s["url"] for s in evidence))
     if not urls:
@@ -123,6 +113,7 @@ def request(job, settings, *, guidance=None):
         instructions=job["instructions"],
         materials=dict(materials, urls=urls),
         pacing=pacing,
+        story_plan=outline(job),
         previous={k: previous[k] for k in FIELDS if k in previous},
         revision=job["feedback"],
         evidence=evidence,
@@ -144,27 +135,13 @@ def request(job, settings, *, guidance=None):
     return payload
 
 
+def check_seconds(value, path):
+    if type(value) is not int or not 1 <= value <= 3600:
+        raise ValidationError(path, "seconds")
+
+
 def validate(value, schema, path="$"):
-    kind = schema["type"]
-    if kind == "object":
-        if not isinstance(value, dict):
-            raise ValidationError(path, "object")
-        for key, sub in schema["properties"].items():
-            if key not in value:
-                raise ValidationError(f"{path}.{key}", "missing")
-            validate(value[key], sub, f"{path}.{key}")
-        if len(value) != len(schema["properties"]):
-            raise ValidationError(path, "unexpected_field")
-    elif kind == "array":
-        if not isinstance(value, list) or len(value) > 100:
-            raise ValidationError(path, "array")
-        for i, item in enumerate(value):
-            validate(item, schema["items"], f"{path}[{i}]")
-    elif kind == "integer":
-        if type(value) is not int or not 1 <= value <= 3600:
-            raise ValidationError(path, "seconds")
-    elif not isinstance(value, str) or not value.strip():
-        raise ValidationError(path, "text")
+    validate_fields(value, schema, path, integer_check=check_seconds)
 
 
 def parse(job, payload, text):
@@ -176,8 +153,7 @@ def parse(job, payload, text):
     if "hook" in patch:
         patch["hook"] = " ".join(patch["hook"])
     prior = json.loads(job["script"]) if job["feedback"] else {}
-    brief = {k: patch[k] if k in patch else prior[k] for k in FIELDS}
-    validate(brief, obj(FIELDS))
+    brief = merge_patch(FIELDS, prior, patch, integer_check=check_seconds)
     if len(brief["titles"]) != 3 or len(set(brief["titles"])) != 3:
         raise ValidationError("$.titles", "three_distinct")
     for field_name in ("scenes", "tags", "checklist"):
@@ -187,6 +163,7 @@ def parse(job, payload, text):
         raise ValidationError("$.hook", "word_limit")
     cited = verify_sources(job, brief)
     brief.update(
+        story_format=outline(job)["format"],
         estimated_seconds=sum(s["seconds"] for s in brief["scenes"]),
         target_minutes=job["options"]["minutes"],
         language=job["options"]["language"],

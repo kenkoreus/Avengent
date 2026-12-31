@@ -8,13 +8,14 @@ from contextlib import ExitStack
 import discord
 
 from agents.growth import publisher
+from agents.production.preview import preview
+from agents.production.review import review
+from agents.production.selection import select_assets
 from agents.production.storyboard import media_slots, storyboard
 from core.exceptions import InvalidAction
 from core.logging import log
 from infrastructure.assisted import STALE, change, get_run, pending, redo_voice
 from integrations.discord.interactions import authorized, report
-from integrations.discord.video import preview, review
-from integrations.discord.visuals import select_assets
 from workflows.assisted import args, current
 
 LABELS = {

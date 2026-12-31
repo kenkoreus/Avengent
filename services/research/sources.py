@@ -84,14 +84,26 @@ def select_sources(discovered, existing):
 
 async def research(job, provider, *, exclude=()):
     options = job["options"]
-    urls = list(options["urls"])
+    return await collect_sources(
+        topic=job["topic"],
+        language=options.get("language", "vi"),
+        urls=options["urls"],
+        provider=provider,
+        exclude=exclude,
+        offset=job.get("attempts", 0) if job.get("phase") == "RESEARCHING" else 0,
+    )
+
+
+async def collect_sources(*, topic: str, language: str, urls=(), provider=None, exclude=(), offset: int = 0):
+    """Collect public excerpts without a workflow job, storage or delivery dependency."""
+    urls = list(urls)
     status = "DISABLED"
     providers = provider if isinstance(provider, tuple) else (provider,) if provider else ()
     candidates = []
     completed = []
     for engine in providers:
         try:
-            discovered = await engine.find(job["topic"], options["language"])
+            discovered = await engine.find(topic, language)
             candidates.extend(discovered[:4])
             completed.append(engine.name)
         except Exception as exc:
@@ -103,8 +115,8 @@ async def research(job, provider, *, exclude=()):
         if completed and len(completed) != len(providers):
             status += "_PARTIAL"
         # Rotate search results on a new research attempt, keeping supplied URLs fixed.
-        if candidates and job.get("phase") == "RESEARCHING":
-            offset = job.get("attempts", 0) % len(candidates)
+        if candidates and offset:
+            offset %= len(candidates)
             candidates = candidates[offset:] + candidates[:offset]
         urls.extend(select_sources(candidates, urls + [s["url"] for s in exclude]))
     rows = []
@@ -114,9 +126,10 @@ async def research(job, provider, *, exclude=()):
         if url in seen:
             continue
         title = excerpt = ""
+        metadata = {}
         try:
             url, kind, data = await http.fetch(url)
-            title, excerpt = await asyncio.to_thread(extract, kind, data, job["topic"])
+            title, excerpt = await asyncio.to_thread(extract, kind, data, topic, metadata)
             if excerpt and excerpt in contents:
                 continue
             contents.add(excerpt)
@@ -128,7 +141,9 @@ async def research(job, provider, *, exclude=()):
             state = "FAILED"
         if url not in seen:
             seen.add(url)
-            rows.append(dict(url=url, title=title or url, excerpt=excerpt, fetched=now(), status=state))
+            rows.append(
+                dict(url=url, title=title or url, excerpt=excerpt, fetched=now(), status=state, **metadata)
+            )
     return rows, status
 
 

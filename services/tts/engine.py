@@ -7,10 +7,11 @@ import wave
 from pathlib import Path
 
 from core.config import ROOT
+from core.runtime import interpreter
 
 DEFAULT_MODEL = "pnnbao-ump/VieNeu-TTS-v3-Turbo"
 DEFAULT_VOICE = "Xuân Vĩnh"
-VIENEU_PYTHON = ROOT / ".venv-tts/Scripts/python.exe"
+VIENEU_PYTHON = interpreter(ROOT, ".venv-tts")
 
 
 def get_audio_duration(file_path):

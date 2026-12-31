@@ -64,6 +64,11 @@ class Improvements(PipelineFixture):
         self.assertEqual(brief["improvement"]["reason"], reason)
         self.assertEqual(brief["quality"]["score"], max(brief["improvement"]["scores"]))
         self.assertIn(reason, markdown(brief, key, 1))
+        history = brief["improvement"]
+        if len(history["scores"]) > 1:
+            self.assertEqual([row["score"] for row in history["comparison"]], history["scores"])
+            self.assertIn("So sánh bản nháp", markdown(brief, key, 1))
+            self.assertIn(f"| {history['selected_round']} ✓ |", markdown(brief, key, 1))
         self.assertEqual(self.db.claim()["version"], 1)
         self.assertIsNone(self.db.claim())
         self.assertIsNone(self.db.take())

@@ -5,8 +5,9 @@ import os
 import subprocess
 from pathlib import Path
 
-from agents.production.quality import timestamp
-from agents.production.voice import spoken
+from core.runtime import interpreter
+from services.media.captions import timestamp
+from services.tts.audio import spoken
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,7 +35,7 @@ def intervals(result, count, duration):
 
 
 def align(body, audio):
-    python = ROOT / ".venv-align/Scripts/python.exe"
+    python = interpreter(ROOT, ".venv-align")
     model = ROOT / "data/models/align/base.pt"
     if not python.is_file() or not model.is_file():
         return {}, "unavailable"

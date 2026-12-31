@@ -6,8 +6,8 @@ import tempfile
 from pathlib import Path
 
 from agents.production.editor import binary, run
-from agents.production.quality import timestamp
 from core.exceptions import InvalidAction
+from services.media.captions import timestamp
 
 
 def segments(duration, captions=""):

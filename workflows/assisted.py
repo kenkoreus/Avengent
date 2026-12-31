@@ -3,33 +3,47 @@
 import asyncio
 import json
 import time
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
 from agents.growth import publisher, seo
 from agents.production.editor import render
+from agents.production.review import review
+from agents.production.selection import select_assets
 from agents.production.storyboard import media_slots, storyboard
 from core.exceptions import InvalidAction
 from core.logging import log
 from infrastructure.assisted import ACTIVE, change, take
-from integrations.discord.video import review
-from integrations.discord.visuals import select_assets
+from infrastructure.repositories import Store
 
 
-def args(bot, row):
-    return bot.store, bot.projects, bot.admin, row["task_id"]
+@dataclass
+class ProductionContext:
+    """Dependencies of the YouTube workflow, shared with interactive operations."""
+
+    store: Store
+    projects: Path
+    admin: int
+    render_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    visual_active: set[str] = field(default_factory=set)
 
 
-def current(bot, row):
-    folder, status = review(args(bot, row), "preview", None, None)
+def args(context, row):
+    return context.store, context.projects, context.admin, row["task_id"]
+
+
+def current(context, row):
+    folder, status = review(args(context, row), "preview", None, None)
     if folder.name != row["revision"]:
         raise InvalidAction("Bản dựng đã thay đổi.")
     return folder, status
 
 
-def render_once(bot, row):
-    inputs = args(bot, row)
+def render_once(context, row):
+    inputs = args(context, row)
     stamp = f"{row['task_id']}:{row['generation']}"
     try:
         folder, status = review(inputs, "preview", None, None)
@@ -51,8 +65,8 @@ def render_once(bot, row):
     return improve(inputs, folder, stamp, effects, highlight)
 
 
-def package(bot, row):
-    folder, status = current(bot, row)
+def package(context, row):
+    folder, status = current(context, row)
     if status != "pending":
         raise InvalidAction("Bản dựng đã được xử lý.")
     report = json.loads((folder / "quality.json").read_text("utf8"))
@@ -60,7 +74,7 @@ def package(bot, row):
         return dict(stage="RENDER", effects=0, attempts=1)
     from tools.review_local import build
 
-    seo.prepare(bot.store.get(row["task_id"]), folder)
+    seo.prepare(context.store.get(row["task_id"]), folder)
     build(folder)
     return dict(stage="REVIEW", attempts=0)
 
@@ -92,28 +106,28 @@ def check_hd(row):
     )
 
 
-async def execute(bot, row):
+async def execute(context, row):
     async def select(_):
         key = row["task_id"]
-        if key in bot.visual_active:
+        if key in context.visual_active:
             raise InvalidAction("Đang chọn hình.")
-        bot.visual_active.add(key)
+        context.visual_active.add(key)
         try:
-            folder, board = await asyncio.to_thread(storyboard, *args(bot, row))
+            folder, board = await asyncio.to_thread(storyboard, *args(context, row))
             slots = list(media_slots(board))
             await select_assets(folder, slots, slots)
             return dict(stage="RENDER", attempts=0)
         finally:
-            bot.visual_active.discard(key)
+            context.visual_active.discard(key)
 
     async def encode(_):
-        async with bot.render_lock:
-            folder = await asyncio.to_thread(render_once, bot, row)
+        async with context.render_lock:
+            folder = await asyncio.to_thread(render_once, context, row)
         return dict(stage="PACKAGE", revision=folder.name)
 
     graph = StateGraph(dict)
     for name, fn in zip(
-        ACTIVE, (select, encode, lambda _: package(bot, row), lambda _: check_hd(row)), strict=True
+        ACTIVE, (select, encode, lambda _: package(context, row), lambda _: check_hd(row)), strict=True
     ):
         graph.add_node(name, fn)
         graph.add_edge(name, END)
@@ -122,14 +136,14 @@ async def execute(bot, row):
         return await graph.compile().ainvoke(dict(stage=row["stage"]))
 
 
-async def tick(bot):
-    row = await asyncio.to_thread(take, bot.store)
+async def tick(context):
+    row = await asyncio.to_thread(take, context.store)
     if not row:
         return False
-    task = asyncio.create_task(execute(bot, row))
+    task = asyncio.create_task(execute(context, row))
     try:
         while not (await asyncio.wait([task], timeout=25))[0]:
-            await asyncio.to_thread(change, bot.store, row, due=time.time() + 120)
+            await asyncio.to_thread(change, context.store, row, due=time.time() + 120)
         result = await task
     except Exception as exc:
         log("assisted_failed", exc, task=row["task_id"], stage=row["stage"])
@@ -141,15 +155,18 @@ async def tick(bot):
             paused=int(not retry),
             due=time.time() + 15,
         )
-    await asyncio.to_thread(change, bot.store, row, **({"token": None, "due": 0, "error": None} | result))
+    await asyncio.to_thread(change, context.store, row, **({"token": None, "due": 0, "error": None} | result))
     return True
 
 
-async def run_worker(bot):
-    while not bot.shutdown.is_set():
+async def run_worker(context: ProductionContext, shutdown, ready=None):
+    while not shutdown.is_set():
         try:
-            if bot.is_ready() and await tick(bot):
+            if (ready is None or ready()) and await tick(context):
                 continue
         except Exception as exc:
             log("production_failed", exc)
-        await asyncio.sleep(2)
+        try:
+            await asyncio.wait_for(shutdown.wait(), timeout=2)
+        except TimeoutError:
+            pass

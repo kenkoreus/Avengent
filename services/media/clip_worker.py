@@ -25,25 +25,56 @@ def predict(folder, queries, pixels):
     aesthetic = isinstance(queries, dict) and queries.get("aesthetic")
     hints = queries.get("hints") if isinstance(queries, dict) else None
     if isinstance(queries, dict):
-        base = folder / "multilingual"
+        base = folder if queries.get("mode") == "idea_similarity" else folder / "multilingual"
         tokenizer = Tokenizer.from_file(str(base / "tokenizer.json"))
         tokenizer.enable_truncation(max_length=128)
         tokenizer.enable_padding()
+        if queries.get("mode") == "idea_similarity" and queries.get("encoder") == "nli":
+            pairs = queries["pairs"]
+            if len(pairs) > 128:
+                raise ValueError("Too many pairs")
+            model = ort.InferenceSession(
+                str(base / "model_quantized.onnx"), opts, providers=["CPUExecutionProvider"]
+            )
+            result = []
+            for start in range(0, len(pairs), 8):
+                tokens = tokenizer.encode_batch([tuple(p) for p in pairs[start : start + 8]])
+                mask = np.asarray([t.attention_mask for t in tokens], dtype=np.int64)
+                data = dict(
+                    input_ids=np.asarray([t.ids for t in tokens], dtype=np.int64), attention_mask=mask
+                )
+                if any(inp.name == "token_type_ids" for inp in model.get_inputs()):
+                    data["token_type_ids"] = np.asarray([t.type_ids for t in tokens], dtype=np.int64)
+                logits = model.run(None, data)[0]
+                exp = np.exp(logits - logits.max(axis=1, keepdims=True))
+                result.extend((exp / exp.sum(axis=1, keepdims=True)).tolist())
+            return result
         tokens = tokenizer.encode_batch(queries["narration"])
         mask = np.asarray([t.attention_mask for t in tokens], dtype=np.int64)
         model = ort.InferenceSession(
-            str(base / "model_quint8_avx2.onnx"), opts, providers=["CPUExecutionProvider"]
+            str(base / "model_quint8_avx2.onnx"),
+            opts,
+            providers=["CPUExecutionProvider"],
         )
-        hidden = model.run(
-            None, dict(input_ids=np.asarray([t.ids for t in tokens], dtype=np.int64), attention_mask=mask)
-        )[0]
+        inputs = dict(input_ids=np.asarray([t.ids for t in tokens], dtype=np.int64), attention_mask=mask)
+        if any(inp.name == "token_type_ids" for inp in model.get_inputs()):
+            inputs["token_type_ids"] = np.zeros_like(mask)
+        hidden = model.run(None, inputs)[0]
         pooled = (hidden * mask[:, :, None]).sum(1) / mask.sum(1, keepdims=True)
+        if queries.get("mode") == "idea_similarity":
+            vectors = unit(pooled)
+            return (vectors @ vectors.T).tolist()
         # Pinned safetensors contains a single bias-free 768 -> 512 projection.
         data = (base / "model.safetensors").read_bytes()
         offset = 8 + int.from_bytes(data[:8], "little")
         weight = np.frombuffer(data, dtype="<f4", offset=offset).reshape(512, 768)
         words = unit(pooled @ weight.T)
         del model
+        if queries.get("mode") == "claim_similarity":
+            split = queries["split"]
+            return (words[:split] @ words[split:].T).tolist()
+        if queries.get("mode") == "text_similarity":
+            return (words[1:] @ words[0]).tolist()
     if hints or not isinstance(queries, dict):
         tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
         tokenizer.enable_truncation(max_length=77)

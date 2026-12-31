@@ -65,8 +65,8 @@ async def produce(script, base, extra):
 
     from agents.growth.seo import prepare
     from agents.production.editor import render
+    from agents.production.review import review
     from infrastructure.repositories import Store
-    from integrations.discord.video import review
     from workflows.production_graph import render_voice_job
     from workflows.visual_graph import visual_tick
 

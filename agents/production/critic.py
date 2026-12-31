@@ -1,13 +1,23 @@
 """Time-coded offline review. Relative visual similarity is advisory only."""
 
 import math
+import re
 from collections import Counter
 
 from agents.production.perception import audit, graphic_audit
-from agents.production.quality import timestamp
+from agents.production.shot_review import captions
 from agents.production.storyboard import media_slots, save
+from services.media.captions import timestamp
+from services.media.metrics import cadence_events
 
 LABELS = {
+    "stutter": "Nhiều nhịp khựng ngắn trong cùng cảnh",
+    "motion_pulse": "Chuyển động tăng đột ngột nhiều lần",
+    "caption_invalid": "Không đọc được phụ đề hoặc mốc thời gian chồng nhau",
+    "caption_text": "Phụ đề khác lời thoại trong kịch bản",
+    "caption_timing": "Kiểm tra khoảng trống hoặc lệch mốc phụ đề",
+    "caption_visual": "Phụ đề có thể hợp với hình của cảnh khác hơn",
+    "graphic_context": "Đồ họa có thể hợp với lời thoại của cảnh khác hơn",
     "graphic_repeat": "Đồ họa gần trùng với cảnh trước",
     "direction_conflict": "Chuyển động minh họa khác hành động trong lời thoại",
     "order_uncertain": "Chưa thấy rõ hai thao tác theo thứ tự lời đọc",
@@ -31,7 +41,7 @@ def issue(code, at, slot=None):
 
 
 def subtitle_issues(body):
-    for cue in body.strip().split("\n\n"):
+    for cue in re.split(r"\n\s*\n", body.strip()):
         _, times, *lines = cue.splitlines()
         a, b = map(timestamp, times.split(" --> "))
         if b - a < 1000:
@@ -64,6 +74,8 @@ def inspect_slots(slots, deltas, fps):
             still = still + 1 if deltas[i] < 0.04 else 0
             if still == fps:
                 yield issue("freeze", (i - fps + 1) / fps, key)
+        for event in cadence_events(deltas, fps, start, end):
+            yield dict(issue(event["code"], event["at"], key), until=event["until"], events=event["events"])
         if first < last:
             peak = max(range(first, last), key=deltas.__getitem__)
             if deltas[peak] > 35:
@@ -85,16 +97,25 @@ def compare_queries(candidates, matrix):
 def analyze(folder, board, quality, deltas, fps):
     slots = list(media_slots(board))
     findings = list(inspect_slots(slots, deltas, fps))
-    if quality.get("burn_captions"):
-        findings.extend(subtitle_issues((folder / "voice.srt").read_text("utf8")))
-    metrics, extra = audit(folder, slots, issue, compare_queries)
+    cues, caption_report, flags = captions(folder, board, issue)
+    findings.extend(flags)
+    if quality.get("burn_captions") and cues:
+        findings.extend(subtitle_issues((folder / "voice.srt").read_text("utf-8-sig")))
+    metrics, extra = audit(folder, slots, issue, compare_queries, cues=cues)
+    metrics["captions"] = caption_report
     findings.extend(extra)
-    metrics["graphics"], graphic_flags = graphic_audit(folder, slots, issue)
+    metrics["graphics"], graphic_flags = graphic_audit(folder, slots, issue, cues=cues)
     findings.extend(graphic_flags)
     findings.sort(key=lambda flag: flag["at"])
     report = dict(
         revision=folder.name,
         **metrics,
+        motion_review=dict(
+            shots=len(slots),
+            frames=len(deltas),
+            fps=fps,
+            clusters=sum(i["code"] in {"motion_pulse", "stutter"} for i in findings),
+        ),
         technical_score=quality["score"],
         issues=findings,
     )
@@ -111,13 +132,29 @@ def better(old, new):
     return (
         new["technical_score"] >= old["technical_score"]
         and new["semantic_check"] == old["semantic_check"]
+        and new.get("caption_frames", 0) >= old.get("caption_frames", 0)
+        and new.get("captions", {}).get("status") == old.get("captions", {}).get("status")
+        and new.get("captions", {}).get("checked", 0) >= old.get("captions", {}).get("checked", 0)
         and new["frames_checked"] >= old["frames_checked"]
         and new.get("basis") == old.get("basis")
+        and all(
+            key in new.get("observations", {})
+            and new["observations"][key].get("caption_frames", 0) >= obs.get("caption_frames", 0)
+            and all(
+                metric not in obs or new["observations"][key].get(metric, -2) >= obs[metric] - 0.035
+                for metric in ("similarity", "caption_similarity")
+            )
+            for key, obs in old.get("observations", {}).items()
+        )
         and (
             old.get("aesthetic_score") is None
             or (new.get("aesthetic_score") or 0) >= old["aesthetic_score"] - 2
         )
         and (old.get("laion") is None or new.get("laion", -100) >= old["laion"] - 0.25)
+        and all(
+            new.get("graphics", {}).get(metric, 0) >= old.get("graphics", {}).get(metric, 0)
+            for metric in ("frames_checked", "caption_frames")
+        )
         and not new.get("graphics", {}).get("failed")
         and new.get("graphics", {}).get("checked", 0) >= old.get("graphics", {}).get("checked", 0)
         and not new.get("action_check_failed")

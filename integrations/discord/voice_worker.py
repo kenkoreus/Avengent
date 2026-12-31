@@ -2,16 +2,18 @@
 
 import asyncio
 import io
+import json
 import time
 import wave
 from pathlib import Path
 
 import discord
 
+from agents.content.story import timing_notes
 from core.logging import log
 from integrations.discord.voice_approval import VoiceApprovalView
-from workflows.production_graph import render_voice_job
 from workflows.visual_graph import visual_tick
+from workflows.voice import audio_ok, generate
 
 
 def package(root, job, part=1):
@@ -31,37 +33,35 @@ def package(root, job, part=1):
             dst.writeframes(src.readframes(48000 * 60))
         buf.seek(0)
         wav = buf
+    if job.get("script"):
+        try:
+            timeline = json.loads((folder / "timeline.json").read_text("utf8"))
+            if isinstance(timeline, dict) and timeline.get("script_version") == job.get("script_version"):
+                notes = timing_notes(job["script"], timeline)
+                if notes:
+                    summary += "\nGợi ý cho lần sửa kịch bản tiếp theo\n" + "\n".join(notes[:3])
+        except (ValueError, OSError):
+            pass
     return summary, [
         discord.File(wav, filename=f"{job['task_id']}_v{job['version']}.wav"),
         discord.File(folder / "timeline.json"),
     ]
 
 
-def audio_ok(root, job):
-    import audioop
-
-    path = Path(root) / job["task_id"] / "audio" / f"v{job['version']}" / "narration.wav"
-    with wave.open(str(path), "rb") as src:
-        if (src.getframerate(), src.getnchannels(), src.getsampwidth()) != (48000, 1, 2):
-            return False
-        if not job["seconds"] or abs(src.getnframes() / 48000 - job["seconds"]) > 0.05:
-            return False
-        peak = frames = loudest = 0
-        while chunk := src.readframes(48000):
-            frames += len(chunk) // 2
-            peak = max(peak, audioop.max(chunk, 2))
-            loudest = max(loudest, audioop.rms(chunk, 2))
-        return frames == src.getnframes() and peak < 32767 and loudest > 100
-
-
-async def voice_tick(store, root, send):
-    job = await asyncio.to_thread(store.claim_voice, True)
+async def voice_tick(store, root, send, *, delivery_only=False):
+    job = await asyncio.to_thread(store.claim_voice, True, manual_only=delivery_only)
     if job:
         try:
             from infrastructure.assisted import auto_voice, get_run
 
             run = await asyncio.to_thread(get_run, store, job["task_id"])
-            if run and run["stage"] == "WAIT" and await asyncio.to_thread(audio_ok, root, job):
+            if (
+                not delivery_only
+                and not job["error"]
+                and run
+                and run["stage"] == "WAIT"
+                and await asyncio.to_thread(audio_ok, root, job)
+            ):
                 await asyncio.to_thread(auto_voice, store, job)
                 return True
             async with asyncio.timeout(75):
@@ -81,20 +81,7 @@ async def voice_tick(store, root, send):
                 store.update_voice, job, release=True, message_id=message.id, due=None, error=None
             )
         return True
-    job = await asyncio.to_thread(store.claim_voice)
-    if not job:
-        return False
-    try:
-        await render_voice_job(store, root, job)
-    except asyncio.CancelledError:
-        await asyncio.to_thread(store.update_voice, job, release=True, due=0)
-        raise
-    except Exception as exc:
-        log("voice_failed", exc, task=job["task_id"])
-        await asyncio.to_thread(
-            store.update_voice, job, state="VOICE_FAILED", error=type(exc).__name__, release=True, due=None
-        )
-    return True
+    return False if delivery_only else await generate(store, root)
 
 
 class VoiceWorker:
@@ -130,12 +117,16 @@ class VoiceWorker:
                 allowed_mentions=discord.AllowedMentions.none(),
             )
 
-    async def run(self):
+    async def run(self, *, delivery_only=False):
         while not self.client.shutdown.is_set():
             try:
-                if self.client.is_ready() and await visual_tick(self.store, self.root, self.send_visual):
+                if self.client.is_ready() and await visual_tick(
+                    self.store, self.root, self.send_visual, delivery_only=delivery_only
+                ):
                     continue
-                if self.client.is_ready() and await voice_tick(self.store, self.root, self.send):
+                if self.client.is_ready() and await voice_tick(
+                    self.store, self.root, self.send, delivery_only=delivery_only
+                ):
                     continue
             except Exception as exc:
                 log("voice_worker_failed", exc)

@@ -1,18 +1,21 @@
 """Local H.264 production. Render into a unique directory and publish only after probing."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
 from uuid import uuid4
 
+from agents.production.artifacts import record
 from agents.production.cards import frame
 from agents.production.motion import FPS, sequence
-from agents.production.quality import improve, review_render
+from agents.production.quality import review_render
 from agents.production.recording import narration
 from agents.production.storyboard import save, storyboard
 from core.config import ROOT
 from core.exceptions import InvalidAction
+from services.media.captions import improve
 
 
 def video_options(height=1080):
@@ -45,7 +48,10 @@ VIDEO_FIT = (
 
 
 def binary(name):
-    path = shutil.which(name) or next((ROOT / "data/bin").glob(f"*/bin/{name}.exe"), None)
+    path = shutil.which(name)
+    if os.name != "nt" and not path:
+        raise InvalidAction(f"Missing {name} on PATH")
+    path = path or next((ROOT / "data/bin").glob(f"*/bin/{name}.exe"), None)
     if not path:
         bundled = ROOT / ".venv/Lib/site-packages/static_ffmpeg/bin/win32" / f"{name}.exe"
         if bundled.is_file():
@@ -506,6 +512,7 @@ def render(
         raise InvalidAction("Video sai kích thước hoặc lệch thời lượng.")
     review_render(folder, ff[0], info, shots, report, board=board)
     save(folder / "probe.json", info)
+    record(folder, key, board["version"], board.get("audio_version", board["revision"]), "video", folder.name)
     for path in folder.glob("img-*.png"):
         path.unlink()
     (folder / "input.png").unlink(missing_ok=True)

@@ -19,6 +19,8 @@ def markdown(brief, task, version):
         "",
         "## Cần kiểm tra",
     ]
+    if brief.get("story_format"):
+        lines.append("Cấu trúc đề xuất · " + brief["story_format"])
     if q["deductions"]:
         lines.extend(
             ["Điểm trừ theo tiêu chí · " + " · ".join(f"{k} −{v}" for k, v in q["deductions"].items()), ""]
@@ -36,6 +38,37 @@ def markdown(brief, task, version):
                 "",
             ]
         )
+        if history.get("comparison"):
+            lines.extend(
+                [
+                    "### So sánh bản nháp",
+                    "Ưu tiên tổng điểm cao nhất. Nếu bằng điểm, giữ vòng trước. Các cột cảnh báo là số mục cần xem.",
+                    "",
+                    "| Vòng | Điểm | Từ mở đầu | Văn phong | Cặp có thể lặp ý | Lệch nhịp | Nguồn và nhận định | Lệch thời lượng đọc ước tính |",
+                    "|---|---|---|---|---|---|---|---|",
+                ]
+            )
+            for row in history["comparison"]:
+                repeat = row["repeats"] if row["repeats"] is not None else "—"
+                delta = "—" if row["deviation"] is None else f"{row['deviation']:+.0f}s"
+                chosen = " ✓" if row["round"] == history["selected_round"] else ""
+                lines.append(
+                    f"| {row['round']}{chosen} | {row['score']} | {row['hook_words']} | {row['style']} | {repeat} | {row['pacing']} | {row['risks']} | {delta} |"
+                )
+            lines.append("")
+    if q.get("idea_review") == "UNAVAILABLE":
+        lines.append("Mô hình tìm câu khác từ nhưng gần nghĩa không khả dụng. Chỉ dùng quy tắc từ vựng.")
+    elif q.get("idea_review") == "LIMITED":
+        lines.append("Đã lấy mẫu tối đa 48 câu từ 160 câu đầu để so sánh ngữ nghĩa.")
+    if q.get("idea_pairs"):
+        lines.append("### Có thể lặp ý")
+        for pair in q["idea_pairs"]:
+            a, b = pair["scenes"]
+            label = " · gợi ý ngữ nghĩa" if pair.get("method") == "semantic" else ""
+            lines.append(
+                f"- Cảnh {a} và {b}{label} · đối chiếu câu {pair['first']} và {pair['second']}. Giữ nếu đây là bước mới hoặc lời nhắc có chủ đích."
+            )
+        lines.append("")
     for issue in q["issues"]:
         prefix = f"Cảnh {issue['scene']} — " if issue["scene"] else ""
         lines.append(f"- {prefix}{issue['message']}")
@@ -74,12 +107,29 @@ def markdown(brief, task, version):
         ]
         lines.append("| " + " | ".join(c.replace("|", r"\|").replace("\n", " ") for c in cells) + " |")
     lines.extend(["", "## Đối chiếu từng câu", "Câu diễn giải cần người đọc xác minh với nguồn."])
+    if q.get("semantic_review") == "UNAVAILABLE":
+        lines.append("Không chạy được mô hình đối chiếu ngữ nghĩa cục bộ.")
+    if q.get("semantic_review") == "LIMITED":
+        lines.append("Đối chiếu ngữ nghĩa giới hạn ở 40 câu và 24 trích dẫn.")
     for n, item in enumerate(q["claims"], 1):
         lines.append(
             f"{n}. Cảnh {item['scene']} · {item['status']} · {item['text']} — " + ", ".join(item["urls"])
         )
+        if item.get("quote_ids"):
+            lines.append("   - Khớp nguyên văn " + ", ".join(f"#{i}" for i in item["quote_ids"]))
+        elif item["status"] != "QUOTE_MATCH":
+            lines.append(
+                "   - Chưa xác minh câu này." + (" URL chỉ tham khảo cho cảnh." if item["urls"] else "")
+            )
+        if item.get("suggested_quote"):
+            lines.append(f"   - Gợi ý đọc trích dẫn #{item['suggested_quote']} để kiểm tra nghĩa.")
+            if item.get("compare"):
+                lines.append("   - So sánh thêm · " + ", ".join(item["compare"]))
+        for risk in item.get("risks", []):
+            lines.append("   - Cần kiểm tra · " + risk)
     lines.extend(["", "## Trích dẫn gốc"])
-    for fact in brief["facts"]:
+    for number, fact in enumerate(brief["facts"], 1):
+        lines.append(f"\n**#{number}**")
         lines.extend(["", "> " + fact["quote"], "", fact["url"]])
     lines.extend(["", "## Nguồn và thời gian truy xuất", brief["search"]])
     for item in q.get("source_disagreements", []):
@@ -93,6 +143,9 @@ def markdown(brief, task, version):
         )
     for url, signals in q.get("source_assessments", {}).items():
         lines.append(f"- {url} · " + ", ".join(signals))
+    for source in brief["sources"]:
+        if source.get("published"):
+            lines.append(f"- Ngày đăng do nguồn khai báo · {source['published']} · {source['url']}")
     lines.extend(f"- {s['status']} · {s['fetched']} · {s['url']}" for s in brief["sources"])
     lines.extend(
         [

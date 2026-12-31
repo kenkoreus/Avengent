@@ -4,8 +4,8 @@ import argparse
 
 from PIL import ImageGrab
 
-from core.config import ROOT
 from infrastructure.projects import prepare_project
+from infrastructure.storage import project_root
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
     x, y, r, b = args.box
     if args.scene < 0 or min(x, y) < 0 or not (0 < r - x <= 3840 and 0 < b - y <= 2160):
         p.error("Invalid scene or capture rectangle")
-    folder = prepare_project(ROOT / "data" / "projects", args.task) / "visuals" / "assets"
+    folder = prepare_project(project_root(), args.task) / "visuals" / "assets"
     folder.mkdir(exist_ok=True)
     target = folder / f"capture_{args.scene:03}.png"
     if input(f"Capture rectangle {args.box} locally? Type CAPTURE to continue: ") != "CAPTURE":

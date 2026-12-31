@@ -8,23 +8,35 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / ".env"
 
 
-def config(env):
-    def snowflake(key):
-        value = env.get(key, "").strip()
-        if not (value.isascii() and value.isdigit() and len(value) <= 19 and 0 < int(value) < 2**63):
-            raise ValueError(key)
-        return int(value)
+def snowflake(env, key):
+    value = env.get(key, "").strip()
+    if not (value.isascii() and value.isdigit() and len(value) <= 19 and 0 < int(value) < 2**63):
+        raise ValueError(key)
+    return int(value)
 
+
+def config(env):
     token = env.get("DISCORD_BOT_TOKEN", "").strip()
     if not token or token == "put_your_token_here" or any(c.isspace() for c in token):
         raise ValueError("DISCORD_BOT_TOKEN")
+    return token, snowflake(env, "DISCORD_GUILD_ID"), snowflake(env, "DISCORD_ADMIN_ID"), database_path(env)
+
+
+def worker_mode(env):
+    mode = env.get("WORKER_MODE", "embedded").strip().lower()
+    if mode not in ("embedded", "external"):
+        raise ValueError("WORKER_MODE")
+    return mode
+
+
+def database_path(env):
     legacy = ROOT / "avengent.sqlite3"
     default = legacy if legacy.exists() else ROOT / "data" / legacy.name
     path = env.get("DATABASE_PATH", str(default)).strip()
     database = ROOT / path
     if not path or path == ":memory:" or database.is_dir() or not database.parent.is_dir():
         raise ValueError("DATABASE_PATH")
-    return token, snowflake("DISCORD_GUILD_ID"), snowflake("DISCORD_ADMIN_ID"), database
+    return database
 
 
 @dataclass
@@ -43,6 +55,8 @@ class Settings:
     rpm: int = 12
     tpm: int = 200000
     use_buffer: bool = True
+    semantic_review: bool = False
+    idea_review: bool = True
 
     @classmethod
     def read(cls, env):
@@ -74,4 +88,13 @@ class Settings:
             limit("AI_RPM_LIMIT", 12, 15),
             limit("AI_TPM_LIMIT", 200000, 250000),
             env.get("USE_BUFFER", "true").lower() == "true",
+            env.get("SEMANTIC_REVIEW", "false").lower() == "true",
+            env.get("IDEA_REVIEW", "true").lower() == "true",
         )
+
+
+def channel_scope(env):
+    scope = env.get("AVENGENT_CHANNEL", "legacy")
+    if not isinstance(scope, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", scope):
+        raise ValueError("AVENGENT_CHANNEL")
+    return scope

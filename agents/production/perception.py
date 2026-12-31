@@ -6,6 +6,8 @@ from statistics import median
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
+from agents.production.shot_review import cue_queries, sample_times, score_cues
+
 
 def portrait(raw):
     pic = Image.frombytes("RGB", (224, 224), raw)
@@ -68,7 +70,7 @@ def frame(folder, at, *, wide=False):
     return raw
 
 
-def graphic_audit(folder, slots, issue):
+def graphic_audit(folder, slots, issue, *, cues=None):
     """Compare rendered graphics across scenes without scoring diagrams as photographs."""
     graphics = [s for s in slots if not s.get("asset") and not s.get("pinned")]
     samples = (
@@ -79,20 +81,19 @@ def graphic_audit(folder, slots, issue):
     report = dict(total=len(graphics), checked=0, frames=0)
     flags = []
     history = []
+    inputs = []
     for slot in graphics:
         shot = slot["shot"]
         if (shot.get("graphic_review") or {}).get("reason") == "review_conflict":
             flags.append(issue("direction_conflict", shot["start"], slot["key"]))
     for slot in samples:
         shot = slot["shot"]
-        start, end = shot["start"], shot["end"]
+        start = shot["start"]
         try:
-            frames = [
-                Image.frombytes(
-                    "RGB", (224, 224), frame(folder, start + (end - start) * p, wide=True)
-                ).resize((96, 40))
-                for p in (0.22, 0.5, 0.78)
-            ]
+            pixels = [frame(folder, t, wide=True) for t in sample_times(shot)]
+            frames = [Image.frombytes("RGB", (224, 224), raw).resize((96, 40)) for raw in pixels]
+            if cues is not None and slot.get("narration"):
+                inputs.append((slot, pixels))
         except (ValueError, OSError, subprocess.SubprocessError):
             report["failed"] = True
             break
@@ -114,7 +115,58 @@ def graphic_audit(folder, slots, issue):
                 )
                 break
         history.append((slot, frames))
+    if inputs and not report.get("failed"):
+        flags.extend(graphic_content(inputs, cues, report, issue))
     return report, flags
+
+
+def graphic_content(inputs, cues, report, issue):
+    """Compare diagrams to other diagrams, without a photo aesthetic model."""
+    from services.media import vision
+
+    if not vision.multilingual() or not vision.LOCK.acquire(blocking=False):
+        report["semantic_check"] = "unavailable"
+        return []
+    try:
+        shots = [slot["shot"] for slot, _ in inputs]
+        candidates = [
+            (s["key"], (s["shot"]["start"] + s["shot"]["end"]) / 2, s["narration"]) for s, _ in inputs
+        ]
+        texts = [item[2] for item in candidates]
+        extra, refs = cue_queries(cues, shots)
+        frames = [frame for _, group in inputs for frame in group]
+        rows = vision.scores(dict(narration=texts + extra), frames)
+        n = len(inputs)
+        if len(rows) != n + len(extra):
+            raise ValueError("Invalid diagram scores")
+        matrix = consensus(rows[:n], n)
+        relative = center(matrix)
+        stats = dict(
+            observations={
+                key: dict(similarity=round(matrix[i][i], 4)) for i, (key, _, _) in enumerate(candidates)
+            }
+        )
+        flags = score_cues(rows[n:], refs, candidates, stats, issue)
+        for i, (key, at, text) in enumerate(candidates):
+            other = max(range(n), key=lambda j: relative[j][i])
+            if (
+                texts[other] != text
+                and relative[other][i] - relative[i][i] > 0.035
+                and min(rows[other][k] - rows[i][k] for k in range(3 * i, 3 * i + 3)) > 0.065
+            ):
+                flags.append(dict(issue("graphic_context", at, key), alternative=candidates[other][0]))
+        report.update(
+            stats,
+            semantic_check="scored",
+            frames_checked=len(frames),
+            caption_frames=sum(x is not None for x in refs),
+        )
+        return flags
+    except (ValueError, TypeError, OSError, subprocess.SubprocessError):
+        report["semantic_check"] = "failed"
+        return []
+    finally:
+        vision.LOCK.release()
 
 
 def consensus(matrix, n):
@@ -156,7 +208,7 @@ def reconsider(flag, slot, slots, frames, baseline):
     return None
 
 
-def audit(folder, slots, issue, compare):
+def audit(folder, slots, issue, compare, *, cues=()):
     from services.media import vision
 
     report = dict(
@@ -164,6 +216,7 @@ def audit(folder, slots, issue, compare):
     )
     findings = []
     media = [s for s in slots if s.get("asset")]
+    report["media_total"] = len(media)
     if len(media) > 12:
         media = [media[round(i * (len(media) - 1) / 11)] for i in range(12)]
     if not media:
@@ -171,12 +224,13 @@ def audit(folder, slots, issue, compare):
     try:
         direct = vision.multilingual()
         groups = []
+        shots = []
         candidates = []
         history = []
         for slot in media:
             shot = slot["shot"]
             start, end = shot["start"], shot["end"]
-            frames = [frame(folder, start + (end - start) * p) for p in (0.22, 0.5, 0.78)]
+            frames = [frame(folder, at) for at in sample_times(shot)]
             profiles = list(map(portrait, frames))
             key = slot["key"]
             for prev, other in history:
@@ -189,6 +243,7 @@ def audit(folder, slots, issue, compare):
             if text and (direct or text.isascii()):
                 candidates.append((key, (start + end) / 2, text))
                 groups.extend(frames)
+                shots.append(shot)
         report["aesthetic_score"] = round(
             sum(x["aesthetic"] for x in report["observations"].values()) / len(media), 1
         )
@@ -199,7 +254,13 @@ def audit(folder, slots, issue, compare):
             return report, findings
         try:
             texts = [c[2] for c in candidates]
-            values, ratings = vision.evaluate(dict(narration=texts) if direct else texts, groups)
+            extra, refs = cue_queries(cues, shots) if direct else ([], [])
+            values, ratings = vision.evaluate(dict(narration=texts + extra) if direct else texts, groups)
+            if extra:
+                if len(values) != len(texts) + len(extra):
+                    raise ValueError("Invalid caption score count")
+                cue_rows = values[len(texts) :]
+                values = values[: len(texts)]
             if direct:
                 from services.media.actions import assess_render
 
@@ -224,6 +285,9 @@ def audit(folder, slots, issue, compare):
             report["laion"] = round(
                 sum(report["observations"][k]["laion"] for k, _, _ in candidates) / len(candidates), 3
             )
+        if extra:
+            findings.extend(score_cues(cue_rows, refs, candidates, report, issue))
+            report["caption_frames"] = sum(ref is not None for ref in refs)
         checks = 0
         for flag in compare(candidates, matrix):
             i = next(j for j, c in enumerate(candidates) if c[0] == flag["slot"])

@@ -29,7 +29,7 @@ class VisualQueue:
         with self.connection() as db:
             return db.execute("SELECT * FROM visual_jobs WHERE task_id=?", (key,)).fetchone()
 
-    def claim_visual(self):
+    def claim_visual(self, *, delivery_only=False, production_only=False):
         with self.connection(True) as db:
             stamp = time.time()
             row = db.execute(
@@ -37,8 +37,12 @@ class VisualQueue:
                 JOIN voice_jobs v USING(task_id,version) JOIN tasks t USING(task_id)
                 WHERE j.due<=? AND v.state='VOICE_APPROVED' AND NOT EXISTS
  (SELECT 1 FROM assisted_runs a WHERE a.task_id=j.task_id AND (a.paused=1 OR a.stage='CANCELLED')) AND t.status='SCRIPT_APPROVED'
-                AND t.script_version=v.script_version ORDER BY j.due,j.rowid LIMIT 1""",
-                (stamp,),
+                AND t.script_version=v.script_version
+                AND (?=0 OR (j.revision IS NOT NULL AND NOT EXISTS
+                  (SELECT 1 FROM assisted_runs a WHERE a.task_id=j.task_id)))
+                AND (?=0 OR j.revision IS NULL OR EXISTS (SELECT 1 FROM assisted_runs a WHERE a.task_id=j.task_id))
+                ORDER BY j.due,j.rowid LIMIT 1""",
+                (stamp, delivery_only, production_only),
             ).fetchone()
             if not row:
                 return

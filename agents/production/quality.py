@@ -1,83 +1,16 @@
 """Deterministic editing checks, not a factual or artistic endorsement."""
 
 import json
-import math
 import re
 import subprocess
 from collections import Counter
-from statistics import median
 
-from agents.production.subtitle import subtitles
 from core.exceptions import InvalidAction
-
-
-def timestamp(value):
-    h, m, s, ms = map(int, re.split("[:,]", value))
-    return ((h * 60 + m) * 60 + s) * 1000 + ms
-
-
-def inspect_srt(body, rows, lines):
-    cues = body.strip().split("\n\n")
-    end = 0
-    words = []
-    edges = set()
-    counts = Counter()
-    for n, cue in enumerate(cues, 1):
-        index, timing, *parts = cue.splitlines()
-        a, b = map(timestamp, timing.split(" --> "))
-        if int(index) != n or a != end or b <= a:
-            raise InvalidAction("Mốc phụ đề không hợp lệ.")
-        edges.add(b)
-        end = b
-        text = " ".join(parts)
-        words.extend(text.split())
-        if b - a < 1000:
-            counts["brief"] += 1
-        if len(parts) > 2 or max(map(len, parts)) > 40:
-            counts["overflow"] += 1
-        if len(text) * 1000 > 22 * (b - a):
-            counts["fast"] += 1
-    if words != " ".join(lines).replace("<", "‹").replace(">", "›").split() or any(
-        round(row["end"] * 1000) not in edges for row in rows
-    ):
-        raise InvalidAction("Phụ đề lệch lời thoại hoặc cảnh.")
-    cost = 5 * counts["overflow"] + 2 * counts["brief"] + counts["fast"]
-    return dict(cues=len(cues), warnings=dict(counts), penalty=cost)
-
-
-def improve(rows, lines):
-    versions = []
-    for balanced in (False, True):
-        body = subtitles(rows, lines, balanced=balanced)
-        rating = inspect_srt(body, rows, lines)
-        versions.append((rating, body))
-        if not rating["penalty"]:
-            break
-    winner = min(range(len(versions)), key=lambda i: versions[i][0]["penalty"])
-    return versions[winner][1], dict(attempts=[v[0] for v in versions], selected=winner)
-
-
-def motion_stats(deltas, fps):
-    """Frame-to-frame mean luma differences, excluding the first frame."""
-    if not deltas or fps <= 0:
-        raise InvalidAction("Không đo được chuyển động.")
-    values = deltas[1:]
-    run = longest = still = 0
-    for value in values:
-        if value < 0.04:
-            run += 1
-            still += 1
-            longest = max(longest, run)
-        else:
-            run = 0
-    ordered = sorted(values) or [0]
-    return dict(
-        frames=len(deltas),
-        near_static_pairs=still,
-        longest_static_ms=round(1000 * longest / fps),
-        p99_luma_delta=round(ordered[int(0.99 * len(ordered))], 3),
-        max_luma_delta=round(ordered[-1], 3),
-    )
+from services.media.captions import improve as improve
+from services.media.captions import inspect_srt as inspect_srt
+from services.media.captions import timestamp as timestamp
+from services.media.metrics import blur_summary as blur_summary
+from services.media.metrics import motion_stats as motion_stats
 
 
 def motion_samples(folder, ffmpeg):
@@ -109,23 +42,6 @@ def motion_samples(folder, ffmpeg):
 
 def audit_motion(folder, ffmpeg, fps):
     return motion_stats(motion_samples(folder, ffmpeg), fps)
-
-
-def blur_summary(data):
-    # FFmpeg edge width in pixels. Low-detail artwork may have no measurable edges.
-    values = []
-    for raw in re.findall(rb"lavfi.blur=([^\s]+)", data):
-        try:
-            value = float(raw)
-        except ValueError:
-            continue
-        if math.isfinite(value) and value > 0:
-            values.append(value)
-    return dict(
-        samples=len(values),
-        median_edge_px=round(median(values), 2) if values else None,
-        soft_samples=sum(value >= 9 for value in values),
-    )
 
 
 def audit_detail(folder, ffmpeg):

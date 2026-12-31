@@ -1,4 +1,4 @@
-"""Windows launchers. Keep bootstrap imports in the standard library."""
+"""Windows and Linux launchers. Keep bootstrap imports in the standard library."""
 
 import argparse
 import hashlib
@@ -14,10 +14,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.request import Request, urlopen
 
+from core.runtime import interpreter, lock_process
+
 ROOT = Path(__file__).resolve().parents[1]
-ENVS = {
-    name: ROOT / name / "Scripts/python.exe" for name in (".venv", ".venv-tts", ".venv-vision", ".venv-align")
-}
+ENVS = {name: interpreter(ROOT, name) for name in (".venv", ".venv-tts", ".venv-vision", ".venv-align")}
 MAIN = ENVS[".venv"]
 ALIGN = ENVS[".venv-align"]
 FF_BUILD = "ffmpeg-9.1-essentials_build"
@@ -47,6 +47,8 @@ def install_ffmpeg():
         return
     except InvalidAction:
         pass
+    if os.name != "nt":
+        raise SystemExit("Install ffmpeg and ffprobe on PATH before setup.")
     root = ROOT / "data/bin"
     root.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -99,7 +101,7 @@ def assets(args):
         install_ffmpeg()
         ffmpeg_check()
     if not args.skip_models:
-        for module in ("setup_vision", "setup_multilingual", "setup_aesthetic"):
+        for module in ("setup_vision", "setup_multilingual", "setup_aesthetic", "setup_story"):
             run(MAIN, "-B", "-m", "tools." + module)
         run(
             ALIGN,
@@ -108,7 +110,7 @@ def assets(args):
             "import whisper; whisper._download(whisper._MODELS['base'],'data/models/align',False)",
         )
         voice_check(offline=False)
-    print("Setup complete. Run doctor.ps1.")
+    print("Setup complete. Run python -m tools.operations doctor using the main environment.")
     return 0
 
 
@@ -202,6 +204,16 @@ def doctor(args):
 
     for name, exe in ENVS.items():
         check(name + " Python 3.12 x64 + pip check", lambda: environment(exe), exe != MAIN)
+    from core.runtime import font_file
+
+    def fonts():
+        from PIL import ImageFont
+
+        for ui in (True, False):
+            for bold in (True, False):
+                ImageFont.truetype(font_file(ui=ui, bold=bold), 24)
+
+    check("Video fonts", fonts)
     check("FFmpeg + FFprobe + libx264 + AAC + subtitles", ffmpeg_check)
     check("VieNeu offline synthesis", voice_check, True)
     check("Whisper Base CPU checksum", check_whisper, True)
@@ -258,16 +270,15 @@ def start(args):
         database_check(path)
         print("Bot configuration OK. No Discord connection or workers started.")
         return 0
-    import msvcrt
 
     from main import main as launch
 
     with (ROOT / "data/start.lock").open("a+b") as lock:
         lock.seek(0)
         try:
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            lock_process(lock)
         except OSError:
-            raise SystemExit("Another start.ps1 instance is running in this project.") from None
+            raise SystemExit("Unable to acquire the local AVENGENT process lock.") from None
         launch()
     return 0
 
@@ -291,7 +302,12 @@ def main():
     try:
         return args.handler(args)
     except Exception as exc:
-        print("Operation failed:", type(exc).__name__, "Check .env and run doctor.ps1.", file=sys.stderr)
+        print(
+            "Operation failed:",
+            type(exc).__name__,
+            "Check .env and run tools.operations doctor.",
+            file=sys.stderr,
+        )
         return 1
 
 

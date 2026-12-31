@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from datetime import date
 from itertools import combinations
 from urllib.parse import urlsplit
 
@@ -25,16 +26,96 @@ def publisher(url):
     return host
 
 
-def signature(sentence):
+# Limited bilingual matches are review hints only. Preserve token order and numbers.
+TERMS = {
+    "doanh thu": "revenue",
+    "lợi nhuận": "profit",
+    "chi phí": "cost",
+    "sản lượng": "output",
+    "người dùng": "users",
+    "nhiệt độ": "temperature",
+    "dân số": "population",
+    "trung bình": "average",
+    "toàn cầu": "global",
+    "năm": "in",
+    "đã tăng": "increased",
+    "đã giảm": "decreased",
+    "rose": "increased",
+    "fell": "decreased",
+}
+PHRASES = re.compile(r"\b(?:" + "|".join(TERMS) + r")\b")
+
+
+def shared_origins(rows, used, assessments):
+    seen = {}
+    passages = {}
+    for row in rows:
+        url = row["url"]
+        if url not in used:
+            continue
+        notes = assessments[url]
+        missing = [
+            label
+            for field, label in (
+                ("author", "tác giả"),
+                ("publisher_name", "nhà xuất bản"),
+                ("published", "ngày đăng"),
+            )
+            if not row.get(field)
+        ]
+        if missing:
+            notes.append("thiếu metadata về " + ", ".join(missing))
+        if row.get("published"):
+            try:
+                if date.fromisoformat(row["published"]) > date.fromisoformat(row["fetched"][:10]):
+                    notes.append("ngày đăng sau ngày truy xuất")
+            except (ValueError, TypeError):
+                notes.append("chưa đối chiếu được ngày đăng")
+        words = re.findall(r"\w+", row["excerpt"].casefold())
+        chunks = set(zip(words, words[1:], words[2:], words[3:], words[4:]))
+        for other, prior in passages.items():
+            if len(chunks & prior) >= 12 and len(chunks & prior) >= 0.8 * min(len(chunks), len(prior)):
+                for current, peer in ((url, other), (other, url)):
+                    assessments[current].append("nội dung gần trùng với " + peer + ", kiểm tra nguồn gốc")
+        passages[url] = chunks
+        for field, label in (
+            ("author", "tác giả"),
+            ("publisher_name", "nhà xuất bản"),
+            ("excerpt", "đoạn trích"),
+        ):
+            value = " ".join((row.get(field) or "").casefold().split())
+            if value:
+                other = seen.setdefault((field, value), url)
+                if other != url:
+                    assessments[url].append(f"trùng {label} với {other}, cần kiểm tra tính độc lập")
+
+
+def normalize_percent(sentence):
+    return re.sub(r"(?<=\d)\s*(?:percent\b|phần trăm\b|%)", "%", sentence, flags=re.I)
+
+
+def tokens(sentence):
+    sentence = normalize_percent(sentence)
+    sentence = PHRASES.sub(lambda m: TERMS[m.group()], sentence.casefold())
     words = re.findall(r"\d+(?:[.,]\d+)?%?|[^\W\d_]+", sentence.casefold())
+    return words
+
+
+def signals(sentence):
+    words = tokens(sentence)
+    return (
+        any(w in NEGATIVE for w in words),
+        tuple(DIRECTION[w] for w in words if w in DIRECTION),
+        tuple(w.replace(",", ".") for w in words if w[0].isdigit()),
+    )
+
+
+def signature(sentence):
+    words = tokens(sentence)
     context = tuple(w for w in words if not w[0].isdigit() and w not in NEGATIVE and w not in DIRECTION)
     if len(context) < 3:
         return None
-    return context, (
-        any(w in NEGATIVE for w in words),
-        tuple(DIRECTION[w] for w in words if w in DIRECTION),
-        tuple(w for w in words if w[0].isdigit()),
-    )
+    return context, signals(sentence)
 
 
 def index_sources(available):

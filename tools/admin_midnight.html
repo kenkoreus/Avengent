@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file:; script-src 'unsafe-inline'; img-src 'self' file:; media-src 'self' file:">
+<title>AVENGENT · Duyệt bản dựng</title><link rel="icon" href="avengent.png"><link rel="stylesheet" href="midnight.css"></head>
+<body><header><nav><div class="brand"><img width="39" height="39" src="avengent.png" alt="">AVENGENT</div><span class="crumb">Quản trị</span><a class="tag" href="index.html">← Tổng quan</a></nav></header>
+<main><div class="intro"><div><div class="overline">Admin · Sprint 09</div><h1>Duyệt bản dựng</h1></div><span class="sprint">Bản xem thử · Lưu ý kiến trên máy</span></div>
+<p>Chọn bản dựng để kiểm tra từng cảnh và xuất nhận xét. Quyết định duyệt thật được thực hiện qua Discord hoặc API nội bộ.</p>
+<div class="bar" role="group" aria-label="Lọc bản dựng">
+<button data-filter="all" aria-pressed="true">Tất cả</button><button data-filter="short">Video ngắn</button><button data-filter="long">Video dài</button><button data-filter="compare">So sánh bản sửa</button><button data-filter="flagged">Có cảnh báo</button>
+<output aria-live="polite"></output></div>
+<section class="grid">__CARDS__</section>
+<footer>Điểm kỹ thuật và cảnh báo tự động chỉ hỗ trợ người duyệt.</footer></main>
+<script>
+const buttons=[...document.querySelectorAll('button[data-filter]')],cards=[...document.querySelectorAll('article')];
+function filter(key){
+ if(!buttons.some(b=>b.dataset.filter===key))key='all';
+ for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.filter===key));
+ let count=0;
+ for(const c of cards){
+  c.hidden=!(key==='all'||c.dataset.group===key||(key==='flagged'&&Number(c.dataset.flags)>0));
+  if(c.hidden)c.querySelector('video').pause();else count++
+ }
+ document.querySelector('output').textContent=count+' / '+cards.length+' bản dựng';
+}
+for(const b of buttons)b.onclick=()=>{location.hash=b.dataset.filter};
+window.onhashchange=()=>filter(location.hash.slice(1));filter(location.hash.slice(1));
+for(const v of document.querySelectorAll('video'))v.onplay=()=>{for(const c of cards){const other=c.querySelector('video');if(other!==v)other.pause()}};
+</script></body></html>

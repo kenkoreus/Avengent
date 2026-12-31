@@ -114,6 +114,13 @@ def improve(inputs, folder, stamp, effects, highlight):
                         scene=scene,
                         shot=shot,
                         accepted=win,
+                        resolved=sorted(
+                            {i["code"] for i in audit["issues"]} - {i["code"] for i in updated["issues"]}
+                        ),
+                        introduced=sorted(
+                            {i["code"] for i in updated["issues"]} - {i["code"] for i in audit["issues"]}
+                        ),
+                        caption_frames=updated.get("caption_frames", 0),
                         issues=len(updated["issues"]),
                         technical=rank[1],
                         laion=rank[2],

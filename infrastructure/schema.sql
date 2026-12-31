@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE TABLE IF NOT EXISTS sources (
     task_id TEXT, url TEXT, title TEXT, fetched TEXT, excerpt TEXT, status TEXT,
     PRIMARY KEY(task_id,url));
+CREATE TABLE IF NOT EXISTS source_details (
+    task_id TEXT, url TEXT, published TEXT, author TEXT, publisher_name TEXT,
+    PRIMARY KEY(task_id,url),
+    FOREIGN KEY(task_id,url) REFERENCES sources(task_id,url) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS calls (
     id INTEGER PRIMARY KEY, task_id TEXT, day TEXT, model TEXT, status TEXT,
     latency_ms INTEGER, input_tokens INTEGER, output_tokens INTEGER);
@@ -104,3 +108,31 @@ CREATE TABLE IF NOT EXISTS assisted_runs (
  paused INTEGER DEFAULT 0, token TEXT, due REAL DEFAULT 0, generation INTEGER DEFAULT 0,
  displayed TEXT, next_edit REAL DEFAULT 0, effects INTEGER DEFAULT 1, highlight INTEGER DEFAULT 1
 );
+
+CREATE TRIGGER IF NOT EXISTS catalog_script AFTER INSERT ON script_versions
+
+BEGIN
+    INSERT INTO catalog_pending(task_id) VALUES(NEW.task_id)
+    ON CONFLICT(task_id) DO UPDATE SET generation=generation+1,due=0,failures=0;
+END;
+
+CREATE TRIGGER IF NOT EXISTS catalog_voice AFTER UPDATE OF state ON voice_jobs
+WHEN NEW.state='WAITING_VOICE_APPROVAL' AND OLD.state!=NEW.state
+BEGIN
+    INSERT INTO catalog_pending(task_id) VALUES(NEW.task_id)
+    ON CONFLICT(task_id) DO UPDATE SET generation=generation+1,due=0,failures=0;
+END;
+
+CREATE TRIGGER IF NOT EXISTS catalog_visual AFTER UPDATE OF state ON visual_jobs
+WHEN NEW.state='VISUAL_READY' AND OLD.state!=NEW.state
+BEGIN
+    INSERT INTO catalog_pending(task_id) VALUES(NEW.task_id)
+    ON CONFLICT(task_id) DO UPDATE SET generation=generation+1,due=0,failures=0;
+END;
+
+CREATE TRIGGER IF NOT EXISTS catalog_render AFTER UPDATE OF stage ON assisted_runs
+WHEN NEW.stage IN ('PACKAGE','REVIEW') AND OLD.stage!=NEW.stage
+BEGIN
+    INSERT INTO catalog_pending(task_id) VALUES(NEW.task_id)
+    ON CONFLICT(task_id) DO UPDATE SET generation=generation+1,due=0,failures=0;
+END;

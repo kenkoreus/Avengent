@@ -5,6 +5,7 @@ import asyncio
 
 from dotenv import load_dotenv
 
+from infrastructure.storage import project_root
 from services.media.stock import API, ROOT, digest, discover
 
 
@@ -19,9 +20,10 @@ def main():
     if not re.fullmatch("AVG-[A-F0-9]{8}", args.project):
         parser.error("Expected AVG-XXXXXXXX")
     load_dotenv(ROOT / ".env")
-    assets = ROOT / "data" / "projects" / args.project / "visuals/assets"
+    projects = project_root()
+    assets = projects / args.project / "visuals/assets"
     if not assets.parents[1].is_dir() or not assets.resolve().is_relative_to(
-        (ROOT / "data/projects").resolve() / args.project
+        projects.resolve() / args.project
     ):
         parser.error("Unknown project")
     status = asyncio.run(discover(assets, args.provider, args.query))
